@@ -47,9 +47,9 @@ function driftDecayGraph(id, vram, temp, power, vramBase, tempBase, powerBase) {
   const clean = (a) => (Array.isArray(a) ? a : []).filter(x => typeof x === "number" && isFinite(x));
 
   const series = [
-    { name: "VRAM", data: clean(vram).slice(-10), base: Number(vramBase) || 0, color: "#3b82f6" },
-    { name: "Temp", data: clean(temp).slice(-10), base: Number(tempBase) || 0, color: "#f97316" },
-    { name: "Power", data: clean(power).slice(-10), base: Number(powerBase) || 0, color: "#a78bfa" },
+    { name: "VRAM", data: clean(vram).slice(-10), base: Number(vramBase) || 0, color: "#8a4b1f" },
+    { name: "Temp", data: clean(temp).slice(-10), base: Number(tempBase) || 0, color: "#a12d20" },
+    { name: "Power", data: clean(power).slice(-10), base: Number(powerBase) || 0, color: "#4a6b2f" },
   ];
   const present = series.filter(s => s.data.length);
   if (!present.length) {
@@ -75,7 +75,7 @@ function driftDecayGraph(id, vram, temp, power, vramBase, tempBase, powerBase) {
     if (peak === 0 || last === peak) return "bad";
     return "bad";
   };
-  const dots = { ok: "#4ade80", slow: "#facc15", bad: "#f87171" };
+  const dots = { ok: "#1f6b34", slow: "#8a5a06", bad: "#a12d20" };
 
   const svg = el("svg", {
     viewBox: `0 0 ${W} ${H}`, width: W, height: H,
@@ -146,30 +146,30 @@ function restartImpactGraphs(impacts) {
 const OPSBRAIN_REFINE_CSS = `
 .recovery-tag {
   display: inline-block; margin-left: 6px; padding: 1px 8px;
-  border-radius: 9999px; background: #14532d; color: #bbf7d0;
+  border-radius: 9999px; background: #cfe0c9; color: #175a2b;
   font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em;
 }
 .pulse-green { animation: pulseGreen 2s ease-in-out; }
 @keyframes pulseGreen {
-  0%   { box-shadow: 0 0 0 0 rgba(74,222,128,0.75); }
-  50%  { box-shadow: 0 0 0 8px rgba(74,222,128,0); }
-  100% { box-shadow: 0 0 0 0 rgba(74,222,128,0); }
+  0%   { box-shadow: 0 0 0 0 rgba(31,107,52,0.75); }
+  50%  { box-shadow: 0 0 0 8px rgba(31,107,52,0); }
+  100% { box-shadow: 0 0 0 0 rgba(31,107,52,0); }
 }
-.decay-ok   { color: #4ade80; }
-.decay-slow { color: #facc15; }
-.decay-bad  { color: #f87171; }
+.decay-ok   { color: #1f6b34; }
+.decay-slow { color: #8a5a06; }
+.decay-bad  { color: #a12d20; }
 .decay-legend span { display: inline-flex; align-items: center; gap: 4px; margin-right: 10px; }
 .impact-row     { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
-.impact-name    { width: 110px; flex: 0 0 auto; text-align: right; color: #cbd5e1; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.impact-track   { flex: 1 1 auto; height: 14px; border-radius: 4px; background: rgba(148,163,184,.18); overflow: hidden; }
+.impact-name    { width: 110px; flex: 0 0 auto; text-align: right; color: #4a4032; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.impact-track   { flex: 1 1 auto; height: 14px; border-radius: 4px; background: rgba(120,95,55,.16); overflow: hidden; }
 .impact-score   { width: 52px; flex: 0 0 auto; text-align: left; font-size: 12px; font-variant-numeric: tabular-nums; }
 .impact-bar     { height: 100%; border-radius: 4px; transition: width .4s ease; }
-.impact-good    { background: linear-gradient(90deg, #166534, #4ade80); }
-.impact-slow    { background: linear-gradient(90deg, #854d0e, #facc15); }
-.impact-bad     { background: linear-gradient(90deg, #7f1d1d, #f87171); }
-.impact-tone-good { color: #4ade80; }
-.impact-tone-slow { color: #facc15; }
-.impact-tone-bad  { color: #f87171; }
+.impact-good    { background: linear-gradient(90deg, #3d8a55, #1f6b34); }
+.impact-slow    { background: linear-gradient(90deg, #b0801f, #8a5a06); }
+.impact-bad     { background: linear-gradient(90deg, #b5402f, #a12d20); }
+.impact-tone-good { color: #1f6b34; }
+.impact-tone-slow { color: #8a5a06; }
+.impact-tone-bad  { color: #a12d20; }
 `;
 
 // Inject once on load

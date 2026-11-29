@@ -423,6 +423,25 @@ manual_stops, cluster_snapshot, cluster_reasoner}`.
 - Service file: `deploy/opsbrain-ui.service` (also installed to `/etc/systemd/system/`);
   `Restart=always` verified. No auth layer — front only via reverse proxy if LAN-exposed.
 
+### Palette — sepia, dark ink on warm paper (2026-11-29)
+
+Ron cannot read the original slate/navy ramp, so **both** surfaces are sepia: page `#f4ecd8`, panel
+`#fbf6e9`, inset/tile `#efe5cd`, rule `#d8c9a8`, ink `#2f2a22`, muted `#6b5f4a`, and the status ramp is
+INVERTED to dark-on-light — ok `#175a2b`, warn `#7d5104`, crit `#a12d20`, info `#2f5d5a`.
+- `ui/templates/dashboard.html` carries the theme **plus a Tailwind remap block** (`.text-slate-400`,
+  `.bg-slate-700`, `.text-red-300`, … with `!important`, because the Play CDN injects its sheet after
+  the template's). `app.js` / `dsh_modules.js` / `ui_refinements.js` keep emitting their Tailwind names;
+  their hard-coded hexes (sparkline strokes, drift dots, impact gradients) were moved to the same
+  palette. **A new card painting itself in a Tailwind colour missing from that remap renders in the old
+  blue ramp** — add the name there, do not rename the JS.
+- `hermes_dash/static/app.css` is variable-driven (`--bg/--panel/--line/--ink/--ok/…`), so the cron page
+  and the static snapshot that inlines it (`snapshot.py`) retheme from one sheet; the snapshot picks the
+  change up on its next 30-min tick.
+- Verified by contract, not by eye: a DOM sweep of every rendered text node on all 12 dashboard panels,
+  the four Hermes tabs and the `/fleet` Home tab reports **zero** pairs below 4.5:1 (the tightest case
+  that had to be fixed was white on the green `LIVE` chip → ink). Static assets and the template reload
+  per request — **no unit restart**; suite 446.
+
 ### Access via Caddy
 
 The dashboard is published behind the homelab reverse proxy as **https://opsbrain.home**:

@@ -231,15 +231,15 @@
     if (STATIC) {
       conn.className = "chip info";
       conn.textContent = "static snapshot";
-      dot.style.background = "#60a5fa";
+      dot.style.background = "var(--info)";
     } else if (ui.err) {
       conn.className = "chip crit";
       conn.textContent = "server unreachable";
-      dot.style.background = "#f87171";
+      dot.style.background = "var(--crit)";
     } else if (ui.generatedAt) {
       conn.className = "chip ok";
       conn.textContent = "live · refresh 30s";
-      dot.style.background = "#4ade80";
+      dot.style.background = "var(--ok)";
     } else {
       conn.className = "chip";
       conn.textContent = "connecting…";

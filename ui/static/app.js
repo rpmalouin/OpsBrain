@@ -33,10 +33,10 @@ function escapeHtml(s) {
 function panel(title, bodyHtml) { return `<div class="panel p-3"><h2 class="text-sm font-semibold text-slate-200 mb-2 uppercase tracking-wide">${escapeHtml(title)}</h2>${bodyHtml}</div>`; }
 function tsAge(ts) { const t = Date.parse(String(ts)); return isNaN(t) ? null : Math.max(0, Math.floor((Date.now() - t) / 1000)); }
 function confColor(c) {
-  if (c === null || c === undefined) return "#64748b";
-  if (c > 0.8) return "#4ade80";
-  if (c >= 0.6) return "#facc15";
-  return "#f87171";
+  if (c === null || c === undefined) return "#7a6c55";
+  if (c > 0.8) return "#1f6b34";
+  if (c >= 0.6) return "#8a5a06";
+  return "#a12d20";
 }
 function driftTone(flag) { return (flag === "stuck_process" || flag === "vram_overload") ? "crit" : "warn"; }
 function clean(vals) { return (vals || []).map(num).filter(v => v !== null); }
@@ -85,7 +85,7 @@ function renderClusterOverview() {
   const score = num(cr.cluster_stability_score);
   const online = Object.values(nodes).filter(n => n.online).length;
   const total = Object.keys(nodes).length;
-  const scoreColor = (score === null) ? "#64748b" : (score >= 80 ? "#4ade80" : (score >= 60 ? "#facc15" : "#f87171"));
+  const scoreColor = (score === null) ? "#7a6c55" : (score >= 80 ? "#1f6b34" : (score >= 60 ? "#8a5a06" : "#a12d20"));
   let r = `<div class="flex items-center gap-2 mb-2">` +
     `<span class="text-2xl mono" style="color:${scoreColor}">${score === null ? "—" : score.toFixed(0)}</span>` +
     `<span class="text-xs text-slate-400">cluster stability /100</span></div>`;
@@ -264,8 +264,8 @@ function renderNodeComparison() {
   for (const name of names) {
     const n = nodes[name] || {};
     const s = num(stab[name]);
-    const dot = n.online ? "#4ade80" : "#f87171";
-    const sColor = (s === null) ? "#64748b" : (s >= 80 ? "#4ade80" : (s >= 60 ? "#facc15" : "#f87171"));
+    const dot = n.online ? "#1f6b34" : "#a12d20";
+    const sColor = (s === null) ? "#7a6c55" : (s >= 80 ? "#1f6b34" : (s >= 60 ? "#8a5a06" : "#a12d20"));
     const hostLine = nodeHostLine(n);
     const macLine = nodeMacmonLine(n);
     const volLine = nodeVolumesLine(n);
@@ -308,14 +308,14 @@ function renderTruenas(col) {
   const alerts = tn.alerts_active || [];
   const age = tsAge(col?.timestamp);
   let r = `<div class="flex items-center gap-2 mb-1">` +
-    `<span class="drift-dot" style="background:${up ? "#4ade80" : "#f87171"}"></span>` +
+    `<span class="drift-dot" style="background:${up ? "#1f6b34" : "#a12d20"}"></span>` +
     `<span class="text-sm ${up ? "text-green-300" : "text-red-300"}">${up ? "ONLINE" : "UNREACHABLE"}</span>` +
     `<span class="text-slate-400 text-xs ml-auto">${escapeHtml(tn.hostname)}</span></div>`;
   r += `<div class="text-xs text-slate-400 mb-2">${escapeHtml(tn.version || "—")}</div>`;
   // pools
   for (const p of pools) {
     const h = p.healthy ? "text-green-300" : "text-red-300";
-    const dot = p.healthy ? "#4ade80" : "#f87171";
+    const dot = p.healthy ? "#1f6b34" : "#a12d20";
     r += `<div class="flex justify-between text-sm"><span class="text-slate-300">Pool ${escapeHtml(p.name)}</span>` +
       `<span class="${h}"><span class="drift-dot" style="background:${dot}"></span> ${escapeHtml(p.status)}</span></div>`;
     if (p.free || p.size) {
@@ -331,7 +331,7 @@ function renderTruenas(col) {
   // row: disks + alerts
   r += `<div class="flex justify-between text-xs text-slate-400"><span>Disks</span><span>${tn.disk_count ?? "—"}</span></div>`;
   const alertTone = alerts.length ? "text-red-300" : "text-slate-400";
-  const alertDot = alerts.length ? "#f87171" : "#4ade80";
+  const alertDot = alerts.length ? "#a12d20" : "#1f6b34";
   r += `<div class="flex justify-between text-xs mt-1"><span class="text-slate-400">Active alerts</span>` +
     `<span class="${alertTone}"><span class="drift-dot" style="background:${alertDot}"></span> ${alerts.length ?? 0}</span></div>`;
   if (alerts.length) {
@@ -354,7 +354,7 @@ function renderDockhandPanel(col) {
   const dash = dh.dashboard || {};
   const ctx = dh.context_nodes || {};
   const driftCount = cl.drift_count || 0;
-  const tone = driftCount > 0 ? "#f87171" : "#4ade80";
+  const tone = driftCount > 0 ? "#a12d20" : "#1f6b34";
   const toneText = driftCount > 0 ? "text-red-300" : "text-green-300";
   let b = `<div class=\"flex items-center gap-2 mb-1\">` +
     `<span class=\"drift-dot\" style=\"background:${tone}\"></span>` +
@@ -475,7 +475,7 @@ function renderDriftTimeline(col) {
   const flags = col?.gpu?.drift_flags || [];
   const base = col?.gpu?.baseline || {};
   const critical = (flags || []).some(f => ["stuck_process", "vram_overload"].includes(f));
-  const dotColor = critical ? "#f87171" : (flags.length ? "#facc15" : "#4ade80");
+  const dotColor = critical ? "#a12d20" : (flags.length ? "#8a5a06" : "#1f6b34");
   const levelLabel = critical ? "drift" : (flags.length ? "mild drift" : "stable");
 
   let b = `<div class="flex items-center gap-2 mb-2 text-sm">` +
@@ -486,10 +486,10 @@ function renderDriftTimeline(col) {
   const series = [
     ["VRAM vs baseline", "sp-vram", h.gpu_vram || [], v => {
       const pct = gpu.mem_total_mb ? (v / gpu.mem_total_mb * 100) : 0;
-      return pct > 90 ? "#f87171" : (pct > 70 ? "#facc15" : "#4ade80");
+      return pct > 90 ? "#a12d20" : (pct > 70 ? "#8a5a06" : "#1f6b34");
     }],
-    ["Temperature", "sp-temp", h.gpu_temp || [], v => v > 70 ? "#f87171" : (v > 55 ? "#facc15" : "#4ade80")],
-    ["Power draw", "sp-power", h.gpu_power || [], v => v > 40 ? "#f87171" : "#4ade80"],
+    ["Temperature", "sp-temp", h.gpu_temp || [], v => v > 70 ? "#a12d20" : (v > 55 ? "#8a5a06" : "#1f6b34")],
+    ["Power draw", "sp-power", h.gpu_power || [], v => v > 40 ? "#a12d20" : "#1f6b34"],
   ];
   // one VRAM trend per additional card, from the server's per-index rings
   const cards = col?.gpu?.gpus || [];
@@ -500,7 +500,7 @@ function renderDriftTimeline(col) {
     series.push([`VRAM - GPU ${escapeHtml(key)}`, `sp-vram-${key}`, histCards[key].vram || [],
       v => {
         const pct = card.mem_total_mb ? (v / card.mem_total_mb * 100) : 0;
-        return pct > 90 ? "#f87171" : (pct > 70 ? "#facc15" : "#4ade80");
+        return pct > 90 ? "#a12d20" : (pct > 70 ? "#8a5a06" : "#1f6b34");
       }]);
   });
   for (const [label, id, vals, colorFn] of series) {
@@ -508,7 +508,7 @@ function renderDriftTimeline(col) {
   }
   const cyc = base.cycles_with_same_pid ?? 0;
   b += `<div class="mt-2 text-xs text-slate-400">Stuck PID counter</div>`;
-  b += `<div class="flex items-center gap-2"><span class="drift-dot" style="background:${cyc >= 5 ? "#f87171" : (cyc >= 3 ? "#facc15" : "#4ade80")}"></span><span class="mono text-sm">${cyc} cycles</span></div>`;
+  b += `<div class="flex items-center gap-2"><span class="drift-dot" style="background:${cyc >= 5 ? "#a12d20" : (cyc >= 3 ? "#8a5a06" : "#1f6b34")}"></span><span class="mono text-sm">${cyc} cycles</span></div>`;
   return panel("GPU Drift Timeline", b);
 }
 
@@ -593,9 +593,9 @@ function renderConfidencePanel(reasoner) {
     `<span class="text-xs text-slate-400">(last ${clean(hist).length} cycles)</span></div>`;
   b += sparkHost("sp-conf");
   b += `<div class="mt-2 flex gap-3 text-xs">` +
-    `<span><span class="drift-dot" style="background:#4ade80"></span> &gt;0.8</span>` +
-    `<span><span class="drift-dot" style="background:#facc15"></span> 0.6–0.8</span>` +
-    `<span><span class="drift-dot" style="background:#f87171"></span> &lt;0.6</span></div>`;
+    `<span><span class="drift-dot" style="background:#1f6b34"></span> &gt;0.8</span>` +
+    `<span><span class="drift-dot" style="background:#8a5a06"></span> 0.6–0.8</span>` +
+    `<span><span class="drift-dot" style="background:#a12d20"></span> &lt;0.6</span></div>`;
   return panel("Confidence Trend", b);
 }
 
@@ -631,7 +631,7 @@ function renderDriftDecay(col) {
   const power = decay.power || state.history?.gpu_power || [];
   const dst = decay.status || "ok";
   const cycles = decay.decay_cycles || 0;
-  const statusColor = dst === "ok" ? "#4ade80" : (dst === "slow" ? "#facc15" : "#f87171");
+  const statusColor = dst === "ok" ? "#1f6b34" : (dst === "slow" ? "#8a5a06" : "#a12d20");
   const statusLabel = dst === "ok" ? "decaying normally" : (dst === "slow" ? "slow decay" : "no decay");
 
   let b = `<div class="flex items-center gap-2 mb-1">` +
@@ -741,9 +741,9 @@ function render() {
   // deferred sparklines fill the placeholders
   const h = state.history || {};
   const gpu = collector?.gpu?.gpus?.[0] || {};
-  drawSpark("sp-vram", h.gpu_vram, { width: 170, height: 26, fill: true, color: v => { const pct = gpu.mem_total_mb ? (v / gpu.mem_total_mb * 100) : 0; return pct > 90 ? "#f87171" : (pct > 70 ? "#facc15" : "#4ade80"); } });
-  drawSpark("sp-temp", h.gpu_temp, { width: 170, height: 26, fill: true, color: v => v > 70 ? "#f87171" : (v > 55 ? "#facc15" : "#4ade80") });
-  drawSpark("sp-power", h.gpu_power, { width: 170, height: 26, fill: true, color: v => v > 40 ? "#f87171" : "#4ade80" });
+  drawSpark("sp-vram", h.gpu_vram, { width: 170, height: 26, fill: true, color: v => { const pct = gpu.mem_total_mb ? (v / gpu.mem_total_mb * 100) : 0; return pct > 90 ? "#a12d20" : (pct > 70 ? "#8a5a06" : "#1f6b34"); } });
+  drawSpark("sp-temp", h.gpu_temp, { width: 170, height: 26, fill: true, color: v => v > 70 ? "#a12d20" : (v > 55 ? "#8a5a06" : "#1f6b34") });
+  drawSpark("sp-power", h.gpu_power, { width: 170, height: 26, fill: true, color: v => v > 40 ? "#a12d20" : "#1f6b34" });
   const histCards = h?.gpu_cards || state.history?.gpu_cards || {};
   (collector?.gpu?.gpus || []).forEach((card, i) => {
     const key = String(card.index ?? i);
@@ -752,7 +752,7 @@ function render() {
     drawSpark(`sp-vram-${key}`, histCards[key].vram || [],
       { width: 170, height: 26, fill: true, color: v => {
         const pct = total ? (v / total * 100) : 0;
-        return pct > 90 ? "#f87171" : (pct > 70 ? "#facc15" : "#4ade80");
+        return pct > 90 ? "#a12d20" : (pct > 70 ? "#8a5a06" : "#1f6b34");
       } });
   });
   drawSpark("sp-conf", h.confidence, { width: 220, height: 26, fill: true, color: confColor });

@@ -70,9 +70,9 @@ function sparkline(canvasId, values, opts) {
 
   if (data.length === 0) return;
 
-  var GREEN = '#2e7d32';
-  var YELLOW = '#f9a825';
-  var RED = '#c62828';
+  var GREEN = '#1f6b34';
+  var YELLOW = '#8a5a06';
+  var RED = '#a12d20';
 
   var high = opts.thresholdHigh != null ? opts.thresholdHigh : null;
   var mid = opts.thresholdMid != null ? opts.thresholdMid : null;

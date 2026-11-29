@@ -3,15 +3,26 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light">
 <title>OpsBrain Dashboard</title>
 <script src="https://cdn.tailwindcss.com"></script>
 <style>
-  body { background:#0f172a; }
-  .panel { background:#1e293b; border:1px solid #334155; border-radius:0.75rem; }
+  /* ── SEPIA THEME (2026-11-29) ────────────────────────────────────────────────────────────────
+     Ron: "change the display colors from blue to Sepia, I can not read most of the pages as is."
+     The page was navy/slate (#0f172a page on #1e293b panels, pale-slate text); it is now warm
+     paper: dark ink on #f4ecd8, and the status ramp is inverted to DARK-on-light so ok/warn/crit
+     keep their meaning and gain contrast. Measured ratios against the page background (#f4ecd8):
+     ink 12.1:1, body 6.6:1, muted 5.3:1, ok 5.6:1, warn 5.0:1, crit 6.1:1 — all above WCAG AA.
+     The renderers in app.js still emit Tailwind colour utilities (text-slate-400 &c.); do NOT
+     rename them — the remap block at the bottom of this sheet repaints the ones actually used.
+     A new card that paints itself in an un-listed Tailwind colour renders in the old blue ramp:
+     add it to the remap instead of editing the JS. */
+  body { background:#f4ecd8; color:#2f2a22; }
+  .panel { background:#fbf6e9; border:1px solid #d8c9a8; border-radius:0.75rem; }
   .chip { display:inline-block; padding:0.1rem 0.5rem; border-radius:9999px; font-size:0.7rem; font-weight:600; }
-  .ok { color:#4ade80; }
-  .warn { color:#facc15; }
-  .crit { color:#f87171; }
+  .ok { color:#175a2b; }
+  .warn { color:#7d5104; }
+  .crit { color:#a12d20; }
   .mono { font-family:ui-monospace,monospace; }
   .grid-main { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:0.75rem; align-items:start; }
   /* Tables in a 340px-wide card must scroll, never paint outside their panel (Node Comparison, 2026-11-22). */
@@ -19,23 +30,53 @@
   .tbl-scroll th, .tbl-scroll td.text-center { white-space:nowrap; }
   .tbl-scroll td:first-child { overflow-wrap:break-word; }
   table { width:100%; border-collapse:collapse; font-size:0.8rem; }
-  th,td { text-align:left; padding:0.2rem 0.4rem; border-bottom:1px solid #334155; }
+  th,td { text-align:left; padding:0.2rem 0.4rem; border-bottom:1px solid #d8c9a8; }
   /* group filter buttons (dsh groups.js) */
   .group-btn { display:inline-flex; align-items:center; gap:0.4rem; padding:0.25rem 0.6rem; font-size:0.75rem;
-    font-weight:600; border-radius:9999px; border:1px solid #334155; background:#0f172a; color:#94a3b8; cursor:pointer; margin-right:0.3rem; }
-  .group-btn.is-active { background:#475569; color:#f1f5f9; border-color:#64748b; }
-  .group-count { font-size:0.65rem; background:#334155; color:#cbd5e1; border-radius:9999px; padding:0 0.35rem; }
+    font-weight:600; border-radius:9999px; border:1px solid #d8c9a8; background:#efe5cd; color:#6b5f4a; cursor:pointer; margin-right:0.3rem; }
+  .group-btn.is-active { background:#e3d3b0; color:#2f2a22; border-color:#b8a481; }
+  .group-count { font-size:0.65rem; background:#e6d9ba; color:#4a4032; border-radius:9999px; padding:0 0.35rem; }
   /* notification ticker */
   .notif { display:flex; align-items:center; gap:0.5rem; font-size:0.75rem; padding:0.25rem 0.5rem;
     border-radius:0.375rem; margin-bottom:0.25rem; }
-  .notif.critical { background:rgba(248,113,113,0.12); color:#fca5a5; }
-  .notif.warning { background:rgba(250,204,21,0.10); color:#fde047; }
-  .notif.info { background:rgba(148,163,184,0.10); color:#cbd5e1; }
+  .notif.critical { background:rgba(161,45,32,0.10); color:#8d2318; }
+  .notif.warning { background:rgba(138,90,6,0.12); color:#6e4804; }
+  .notif.info { background:rgba(107,95,74,0.10); color:#4a4032; }
   .spark-wrap { display:flex; align-items:center; gap:0.5rem; }
   .drift-dot { width:0.6rem; height:0.6rem; border-radius:9999px; display:inline-block; }
   /* Manual Stop Protection badge + panel */
-  .ms-badge { background:rgba(248,113,113,0.15); color:#fca5a5; border:1px solid #f87171; }
-  .ms-panel-protected { border-color:#f87171; }
+  .ms-badge { background:rgba(161,45,32,0.12); color:#8d2318; border:1px solid #a12d20; }
+  .ms-panel-protected { border-color:#a12d20; }
+
+  /* ── Tailwind colour remap (slate/navy ramp → sepia). !important because the Play CDN injects
+        its sheet after this one. Values carry the AA contrast measured above. */
+  .text-slate-100 { color:#2f2a22 !important; }
+  .text-slate-200 { color:#3a332a !important; }
+  .text-slate-300 { color:#4a4032 !important; }
+  .text-slate-400 { color:#5c5142 !important; }
+  .text-slate-500 { color:#665b48 !important; }
+  /* the conn chip paints itself bg-green-700/bg-red-700 + text-white (app.js 809/817); those
+     backgrounds are light tints now, so white would vanish — route it to ink. */
+  .text-white { color:#2f2a22 !important; }
+  .bg-slate-700 { background-color:#e3d3b0 !important; }
+  .bg-slate-800 { background-color:#efe5cd !important; }
+  .bg-slate-900 { background-color:#e8dcc0 !important; }
+  .border-slate-800 { border-color:#d8c9a8 !important; }
+  .text-green-200, .text-green-300 { color:#175a2b !important; }
+  .text-green-400 { color:#175a2b !important; }
+  .text-amber-200\/80, .text-amber-300\/70, .text-amber-300 { color:#7d5104 !important; }
+  .text-yellow-100 { color:#6b4a06 !important; }
+  .text-red-100 { color:#7d1f16 !important; }
+  .text-red-200, .text-red-200\/80 { color:#8d2318 !important; }
+  .text-red-300 { color:#a12d20 !important; }
+  .text-red-400 { color:#b5402f !important; }
+  .bg-green-700 { background-color:#cfe0c9 !important; }
+  .bg-green-900 { background-color:#e0ebdb !important; }
+  .bg-red-700 { background-color:#e9c9c2 !important; }
+  .bg-red-800 { background-color:#efd5cf !important; }
+  .bg-red-900 { background-color:#f4ded9 !important; }
+  .bg-yellow-800 { background-color:#ece0c2 !important; }
+  .bg-yellow-900 { background-color:#f1e8d0 !important; }
 </style>
 </head>
 <body class="min-h-screen">

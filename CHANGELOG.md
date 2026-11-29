@@ -109,6 +109,21 @@ milestone).
   input; 7.2 % of 6,243 logged cycles sit below the floor, 1-5/day since the hourly retune).
 
 ### Changed
+- **Both surfaces are sepia, not navy — dark ink on warm paper, and the status ramp is inverted.**
+  Ron cannot read the slate/navy ramp (`#0f172a` page, `#1e293b` panels, pale-slate text), so
+  `ui/templates/dashboard.html` (and the style block `ui_refinements.js` injects) plus
+  `hermes_dash/static/app.css` now paint paper `#f4ecd8`, panels `#fbf6e9`, insets `#efe5cd` and rules
+  `#d8c9a8` under ink `#2f2a22`, with ok/warn/crit **dark-on-light** (`#175a2b` / `#7d5104` /
+  `#a12d20`, info `#2f5d5a`) so they keep their meaning. Measured on the live pages, not by eye: a DOM
+  sweep of every rendered text node across all 12 dashboard panels, the four Hermes-cron tabs and the
+  `/fleet` Home tab now reports **zero** pairs under 4.5:1 — the case that had to be fixed was white on
+  the green `LIVE` chip (and `#1f6b34` on the beige chip is 4.43, hence `#175a2b`). The renderers keep
+  emitting their Tailwind colour names; the template remaps the slate/red/green/amber/yellow utilities
+  actually used (`!important`, because the Play CDN injects its sheet after the template's), and the
+  JS hexes that no class can reach — sparkline strokes, drift dots, impact gradients — moved to the
+  same values. **A new card painting itself in a Tailwind colour absent from that remap renders in the
+  old blue ramp**, so extend the remap rather than renaming the JS. Assets and the Jinja template reload
+  per request and `snapshot.py` inlines `app.css`, so no unit was restarted; suite 446.
 - **The cron dashboard's Home tab embeds OpsBrain on its own origin — one login instead of two.**
   The tab was an iframe of `https://opsbrain.home`, a second origin, so the browser asked for the
   same front-door credential a second time inside the page. `hermes_dash/server.py` now serves that

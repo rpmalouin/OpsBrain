@@ -56,10 +56,17 @@ sources:
     enabled: true
     # Named alarms that are known-benign ON THIS HOST: kept out of the reasoner's digest so
     # they cannot page every cycle, while netdata itself keeps showing them.
-    #   smbios_memory_confirmed_loss — permanent CRITICAL: the GMKtec firmware reports a memory
-    #   inventory smaller than its accepted baseline; the box has run correctly for months.
-    alarms_skip:
-      - smbios_memory_confirmed_loss
+    # EMPTY since 2026-11-26. The one entry here, smbios_memory_confirmed_loss, was not a firmware
+    # defect as this comment used to claim: netdata's private memory baseline
+    # (/appdata/netdata/lib/smbios-memory.json) had been accepted 2026-09-21T08:02Z while this host
+    # was still the Proxmox VM — ONE device, "DIMM 0", 103079215104 B (96 GiB), manufacturer "QEMU".
+    # After the 2026-11-14 bare-metal cutover every read listed that slot as missing (deficit 96 GiB)
+    # and the collector persists a confirmed loss across restarts, so the CRITICAL was permanent by
+    # construction. Re-baselined 2026-11-26 (stop netdata, move the state file aside, start it): the
+    # baseline is now the real GMKtec pair (2 x 32 GiB DDR5 SODIMM, banks P0 CHANNEL A/B) and the
+    # alarm reads CLEAR with present=0 / missing=0 / deficit=0. It therefore measures real loss again
+    # — do not re-add it to this list, or a genuinely dead DIMM would never reach the reasoner.
+    alarms_skip: []
   dozzle:
     base_url: http://localhost:8081
     # restored 2026-11-22, and the publish is LOOPBACK-ONLY now (127.0.0.1:8081:8080) — the

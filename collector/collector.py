@@ -254,8 +254,10 @@ def collect_netdata(cfg):
     # 2026-11-22: named alarms that are known-benign on THIS host can be skipped by config
     # (`sources.netdata.alarms_skip`). Nothing is silenced inside netdata itself — the alarm
     # stays visible there — this only keeps it out of the digest the reasoner reads, so it
-    # cannot page every cycle. Measured reason for the first entry: the GMKtec firmware
-    # inventory mismatch (`smbios_memory_confirmed_loss`) is a permanent CRITICAL on this box.
+    # cannot page every cycle. Reserved for alarms that are CORRECT but permanent on this host;
+    # a wrong baseline is fixed at the source instead. The list's only ever member,
+    # smbios_memory_confirmed_loss, was a stale QEMU-era baseline left over from the
+    # 2026-11-14 host migration and was re-baselined on 2026-11-26, so the list is empty.
     skip = {str(n) for n in (Cfg.get("sources.netdata.alarms_skip", []) or [])}
     skipped = []
     if alarms.get("ok") and isinstance(alarms.get("json", {}).get("alarms"), dict):

@@ -156,6 +156,19 @@ milestone).
   named `netdata` can never hold macmon data.
 
 ### Fixed
+- **The permanent `smbios_memory_confirmed_loss` CRITICAL was a wrong baseline, not firmware — fixed
+  at the source, and its skip entry removed.** `sources.netdata.alarms_skip` had carried the alarm as
+  "a known-benign permanent CRITICAL from the GMKtec firmware". It was not benign: netdata's private
+  baseline `/appdata/netdata/lib/smbios-memory.json` had been accepted 2026-09-21T08:02Z while this
+  host was still the Proxmox VM — ONE device, `DIMM 0`, 103079215104 B (96 GiB), manufacturer `QEMU` —
+  so after the 2026-11-14 bare-metal cutover every read listed that slot as missing (deficit 96 GiB),
+  and the collector persists a confirmed loss across restarts, which made the CRITICAL permanent by
+  construction rather than by damage. Re-baselined 2026-11-26 (stop netdata, move the state file aside,
+  start it): the baseline is now the real GMKtec pair (2 x 32 GiB DDR5 SODIMM, banks P0 CHANNEL A/B) and
+  the alarm reads CLEAR with present=0 / missing=0 / deficit=0, so it measures real loss again. The list
+  is therefore empty and `collector/collector.py` says why — a wrong baseline is fixed at the source;
+  the skip list is only for alarms that are correct AND permanent, and re-adding this name would hide a
+  genuinely dead DIMM from the reasoner.
 - **`docker_prune` can no longer be triggered by model prose.** The verb ignores its `target` and
   runs `docker system prune -af` on the whole host — every stopped container, every unused image,
   the build cache — and its only guards were the manual-stop gate and `actions.allow_prune`. The

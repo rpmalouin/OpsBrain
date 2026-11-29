@@ -45,8 +45,15 @@ TRUE now, measured on the live host (details in
 - **Federation nodes:** `dockervm` (this host's own `/api/status`), `macstudio` (snapshot file, the
   Mac's producer), `ollamabox` (**new node kind `ollama`**: `federation/ollama_node.py` polls the
   box's HTTP API and reads `nvidia-smi` over the `ollama` SSH alias — no agent installed there).
-- **`sources.netdata.alarms_skip`** carries `smbios_memory_confirmed_loss`, a permanent CRITICAL from
-  the GMKtec firmware inventory. It stays visible in netdata; it is out of the reasoner's digest only.
+- **`sources.netdata.alarms_skip` is EMPTY since 2026-11-26.** Its only member,
+  `smbios_memory_confirmed_loss`, was not a firmware quirk: netdata's private baseline
+  (`/appdata/netdata/lib/smbios-memory.json`) had been accepted 2026-09-21 while this host was still
+  the Proxmox VM — one device, "DIMM 0", 96 GiB, manufacturer QEMU — so after the 2026-11-14 bare-metal
+  cutover every read reported that slot missing and the collector persists a confirmed loss across
+  restarts, making the CRITICAL permanent by construction. Re-baselined 2026-11-26: the baseline is now
+  the real pair (2 x 32 GiB DDR5 SODIMM, P0 CHANNEL A/B) and the alarm reads CLEAR. The list stays empty
+  on purpose — a wrong baseline is fixed at the source; the skip list means "correct but permanent", and
+  re-adding the name would hide a genuinely dead DIMM from the reasoner.
 - **False-alarm classes fixed in this pass** (each produced a standing wrong finding every cycle):
   dockhand drift merged against the PREVIOUS collector.json (fresh start = every stack "missing
   container"); `collect_dockpeek` ignored its own `enabled` flag (retired service read as DOWN);

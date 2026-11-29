@@ -61,7 +61,7 @@ card's own baseline and stuck-PID counter — and the timeline draws a VRAM tren
 `http://<host>:9120/` — see `ui/README.md`. `/api/gpu` also reports `available` + `error`,
 so a GPU the host can no longer read is visible instead of a silent all-clear.
 
-<img width="2020" alt="The OpsBrain dashboard: Cluster Overview at 97/100 with 2/2 nodes online and confidence 0.95, Node Comparison showing the Mac Studio's macmon row (cpu 29C / gpu 28C, 0.2 + 0.0 W, P 12c 2% / S 6c 0%, two fans), its six volumes and its snapshot freshness, TrueNAS and Dockhand, then the GPU Drift panel with a block per card (RTX 5070 Ti primary, RTX 3060) and a VRAM trend per card, then Container Health, OpsBrain Decisions and the rest of the grid" src="media/dashboard.png" />
+<img width="2020" alt="The OpsBrain dashboard in its sepia palette: Cluster Overview at 97/100 with 3/3 nodes online, no anomalies and average confidence 0.92, Node Comparison listing dockerVM, the Mac Studio's macmon row (CPU and GPU temperatures, 0.2 + 0.0 W, one fan, six volumes, producer snapshot 6m old with a 0.6h Time Machine, mounts 4/4 with one internal, cron 0/29 failing) and the ollama box, then Dockhand, Manual Stop Protection, Confidence Trend and Confidence Recovery, Drift Decay Curve with its status legend, Restart Impact, the Daily Report Preview, OpsBrain Decisions and Container Health" src="media/dashboard.png" />
 
 ## Quick start (recommended: on a Linux VM with Docker + NVIDIA GPU)
 

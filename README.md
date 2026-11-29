@@ -19,7 +19,9 @@ a unified cluster** (federation) and streams everything to a real-time dashboard
 - **Federate:** reason about many nodes as one cluster (stability score, node ranking,
   cross-node anomaly/drift correlation)
 - **Report:** daily ops digest at `23:55`
-- **Watch:** real-time dashboard over WebSocket (`:9120`)
+- **Watch:** the live panel grid over WebSocket (`:9120`), wrapped in a tabbed shell (`:9130`) whose
+  **Home** tab is that grid and whose other tabs — **dockerVM**, **Mac Studio**, **Ollama** — drill into
+  each machine feeding the cluster
 
 <img width="2752" height="1536" alt="image" src="https://github.com/user-attachments/assets/cb66a2de-b5ae-4df6-bd89-6d0e3d18dc48" />
 
@@ -37,29 +39,53 @@ a unified cluster** (federation) and streams everything to a real-time dashboard
   config/             ops_brain.yaml (all settings/thresholds)
   logs/               runtime JSON + opsbrain.log + notifications.jsonl
   reports/            daily markdown reports
-  ui/                 real-time dashboard (FastAPI + WebSocket, :9120)
+  ui/                 real-time panel grid (FastAPI + WebSocket, :9120)
+  hermes_dash/        tabbed shell (FastAPI, loopback :9130): the grid as Home + one tab per machine
   deploy/             systemd units + installer
-  tests/              pytest suite (355 tests)
+  tests/              pytest suite (446 tests)
   docs/               per-feature implementation guides
   media/              fork-owned README screenshots (re-shot when the UI changes)
   Dockerfile, docker-compose.yml, README.md, IMPLEMENTATION.md, CHANGELOG.md, .gitignore
 ```
 
-## Real-time dashboard
+## Dashboards: a tabbed shell over the live panel grid
 
-A live single-page dashboard streams `collector`, `reasoner`, `actions`, `gpu_baseline`,
-`manual_stops`, and the federation `cluster_snapshot`/`cluster_reasoner` logs over
-WebSockets and refreshes every 2 seconds. Panels: **System Overview, Cluster Overview,
-Node Comparison, TrueNAS, Dockhand, Container Health, GPU Drift (with a driver-reconcile
-strip), OpsBrain Decisions, Manual Stop Protection, Daily Report Preview**, plus
-confidence-recovery / GPU-drift-decay /
+**`opsbrain-ui` — the panel grid** (`http://<host>:9120/`, FastAPI + WebSocket). It streams
+`collector`, `reasoner`, `actions`, `gpu_baseline`, `manual_stops`, and the federation
+`cluster_snapshot`/`cluster_reasoner` logs over WebSockets and refreshes every 2 seconds.
+Panels: **System Overview, Cluster Overview, Node Comparison, TrueNAS, Dockhand, Container
+Health, GPU Drift (with a driver-reconcile strip), OpsBrain Decisions, Manual Stop
+Protection, Daily Report Preview**, plus confidence-recovery / GPU-drift-decay /
 restart-impact refinements. The **Node Comparison** table shows each node's host facts, the
 macmon SoC row (CPU/GPU temperatures, power, per-tier CPU load, fans), **every** watched
 volume with its percentage, and the freshness of the producer snapshot the node is sourced
 from. **GPU Drift shows one block per card** — index, name, VRAM, power, temperature, that
-card's own baseline and stuck-PID counter — and the timeline draws a VRAM trend for each. Served by the `opsbrain-ui` systemd service at
-`http://<host>:9120/` — see `ui/README.md`. `/api/gpu` also reports `available` + `error`,
-so a GPU the host can no longer read is visible instead of a silent all-clear.
+card's own baseline and stuck-PID counter — and the timeline draws a VRAM trend for each.
+`/api/gpu` also reports `available` + `error`, so a GPU the host can no longer read is
+visible instead of a silent all-clear. See `ui/README.md`.
+
+**`hermes_dash` — the tabbed shell** (`http://127.0.0.1:9130/`). One page, four tabs: **Home**
+is that same panel grid, then **dockerVM**, **Mac Studio** and **Ollama** — one tab per
+machine feeding the cluster, each drilling into *that node's* scheduler: jobs with their
+failure/overdue state, open incidents, the next runs, run history, report links, per-job
+output and a log tail. It is the drill-down; the grid stays the summary.
+
+- **Home is the grid on the shell's own origin**, proxied under `/fleet/`: root-absolute
+  paths re-pointed, JSON passed through byte-identical, the websocket relayed at `/stream`
+  (the page renders only on a stream message). An iframe to the grid's own URL is a second
+  origin, and the browser answers that by asking for the same credential a second time.
+- **Loopback only, GET only, no model in the loop.** It renders job names, last errors and
+  job-output text, so it gets no front-door route: `127.0.0.1` only, any foreign `Host` is
+  refused with 421, and file reads are confined to the Hermes output/log/report roots. A
+  systemd timer writes a static fallback snapshot (and extends run history) every 30
+  minutes, so the page still says something with the server down.
+- **A refresh never moves the page under you:** it refetches every 30 s only while the tab
+  is visible, and replaces a card in place only when its content hash changed, so scroll
+  position, search text, the selected tab and an open drill-down all survive.
+
+<img width="2020" alt="The tabbed shell with four tabs — Home active, then dockerVM, Mac Studio and Ollama — showing the OpsBrain panel grid underneath: System Overview at 25% of 914G with 41/41 containers, Cluster Overview 98/100 with 3/3 nodes online, Node Comparison with dockerVM, the Mac Studio's macmon row, its six volumes and snapshot freshness, and the ollama box, then Dockhand, Manual Stop Protection, Confidence Trend and Confidence Recovery, Drift Decay Curve, Restart Impact, Daily Report Preview, OpsBrain Decisions and Container Health" src="media/tabs.png" />
+
+The Home tab's source — the grid on its own, full length:
 
 <img width="2020" alt="The OpsBrain dashboard in its sepia palette: Cluster Overview at 97/100 with 3/3 nodes online, no anomalies and average confidence 0.92, Node Comparison listing dockerVM, the Mac Studio's macmon row (CPU and GPU temperatures, 0.2 + 0.0 W, one fan, six volumes, producer snapshot 6m old with a 0.6h Time Machine, mounts 4/4 with one internal, cron 0/29 failing) and the ollama box, then Dockhand, Manual Stop Protection, Confidence Trend and Confidence Recovery, Drift Decay Curve with its status legend, Restart Impact, the Daily Report Preview, OpsBrain Decisions and Container Health" src="media/dashboard.png" />
 
@@ -81,6 +107,9 @@ python3 scheduler/scheduler.py --once
 
 # install as a persistent systemd service (collect->reason->act every hour)
 sudo ./deploy/install.sh   # installs opsbrain.service; opsbrain-ui.service also available
+
+# optional: the tabbed shell (grid as Home + one tab per machine, 127.0.0.1:9130)
+sudo ./hermes_dash/deploy/install.sh   # its own units + the 30-minute snapshot timer
 ```
 
 **See `IMPLEMENTATION.md` for the entry-point index and `docs/` for full per-feature
@@ -217,15 +246,18 @@ deterministic (no LLM).**
 - `logs/notifications.jsonl`            notification queue (webhook / local)
 - `logs/action_state.json`              persisted counters (sustained CPU, baselines)
 - `logs/gpu_baseline.json` `logs/gpu_drift_events.jsonl` `logs/gpu_daily_stats.json`
+- `state/hermes-snapshots/`             the tabbed shell's static fallback + run-history rollup (written by a timer, never by the page)
 - `reports/YYYY-MM-DD.md`               daily ops report
 
 ## Tests
 
-`/usr/bin/python3 -m pytest` — **355 tests** across `tests/` (whitelist gate, deterministic rules,
+`/usr/bin/python3 -m pytest` — **446 tests** across `tests/` (whitelist gate, deterministic rules,
 output sanitization, GPU drift + GPU visibility + GPU driver reconcile, manual-stop invariant,
-TrueNAS parse, federation math & correlations, dashboard refinements, Dockhand desired-state
-ingest, model selection / `think` gate, stale-decision guard). Run before pushing changes to
-`actions.py`, `reasoner.py`, `common/`, `collector/`, `ui/` or `federation/`.
+TrueNAS parse, federation math & correlations, the Mac producer's snapshot digest and cron
+freshness rules, dashboard refinements, Dockhand desired-state ingest, vault-drift ingest, model
+selection / `think` gate, stale-decision guard, and the tabbed shell — `Host`/method gates,
+`/fleet` rewrite and passthrough, `/stream` upgrade, snapshot rollup). Run before pushing changes
+to `actions.py`, `reasoner.py`, `common/`, `collector/`, `ui/`, `hermes_dash/` or `federation/`.
 
 ## Troubleshooting
 

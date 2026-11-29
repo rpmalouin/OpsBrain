@@ -2,6 +2,11 @@
 
 A FastAPI + WebSocket single-page dashboard served at `http://<host>:9120/`.
 
+It is also the **Home** tab of the tabbed shell in `hermes_dash/` (loopback `:9130`), which serves
+this page on its own origin under `/fleet/` and adds one tab per machine feeding the cluster
+(`dockerVM`, `Mac Studio`, `Ollama`) for drilling into that node's scheduler. The grid is unchanged
+by appearing there — same server, same stream — so anything below applies to both.
+
 ## Run
 
 ```bash

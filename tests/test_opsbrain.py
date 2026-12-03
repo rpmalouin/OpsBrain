@@ -376,9 +376,9 @@ class TestSummarizeCollector:
                                       "gpu": {}, "vm": {}, "dockhand": {"up": False}})
         assert out2["dockhand"] == {"up": False}
 
-    def test_summarize_collector_vault_drift_carries_category_totals(self):
-        """A capped sample list must never be the only number: the model reads
-        "4 orphans" off a 4-item list of 10."""
+    def test_summarize_collector_vault_drift_counts_are_totals_not_list_lengths(self):
+        """A capped sample list must never be the only number: the model read
+        "4 orphaned notes" off a 4-item sample of 10, then blamed all 15 findings on orphans."""
         orphans = [{"path": f"n{i}.md", "issue": "orphan note: no inbound links"} for i in range(10)]
         c = {
             "host": "vm", "timestamp": "t", "netdata": {"up": True, "alarms_active": []},
@@ -396,16 +396,16 @@ class TestSummarizeCollector:
             },
         }
         vd = R.summarize_collector(c)["vault_drift"]
-        assert vd["drift_count"] == 15
-        assert vd["orphans_count"] == 10      # the real total, not len(sample)
-        assert len(vd["orphans"]) == 4        # sample stays capped
-        assert vd["needs_review_count"] == 5
-        assert vd["broken_links_count"] == 0
-        # and it degrades honestly when the producer ships no counts block
+        assert vd["findings_total"] == 15
+        assert vd["counts"] == {"orphans": 10, "broken_links": 0,
+                                "stale_metadata": 0, "needs_review": 5}
+        assert len(vd["orphans_sample"]) == 4    # sample stays capped, and says so in its key
+        assert "orphans" not in vd               # no bare list a model can mistake for a count
+        # degrades honestly when the producer ships no counts block
         c["vault_drift"]["classify"] = {}
         vd2 = R.summarize_collector(c)["vault_drift"]
-        assert vd2["orphans_count"] == 10     # falls back to the list it has
-        assert vd2["needs_review_count"] == 5  # from context_nodes
+        assert vd2["counts"]["orphans"] == 10     # falls back to the list it has
+        assert vd2["counts"]["needs_review"] == 5  # from context_nodes
 
 
 # --------------------------------------------------------------------------- common

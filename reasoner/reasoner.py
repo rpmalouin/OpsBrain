@@ -537,18 +537,23 @@ def summarize_collector(c):
         vcounts = (vd.get("classify", {}) or {}).get("counts", {}) or {}
         vorphans = ctx.get("orphans", []) or []
         vbroken = ctx.get("broken_links", []) or []
+        counts = {k: int(vcounts.get(k) or 0)
+                  for k in ("orphans", "broken_links", "stale_metadata", "needs_review")}
+        if not vcounts:
+            # Producer shipped no counts block: fall back to what is visible, never invent.
+            counts["orphans"] = len(vorphans)
+            counts["broken_links"] = len(vbroken)
+            counts["needs_review"] = int(ctx.get("needs_review_count") or 0)
         out["vault_drift"] = {
             "up": True,
             "attention": ctx.get("attention"),
-            "drift_count": ctx.get("drift_count", 0),
-            # Per-category TOTALS beside the capped samples. A list cut to 4 with no total reads
-            # to the model as "4 orphans" — measured 2026-12-03: digest carried 10 orphans as a
-            # 4-item list and the report said "4 orphaned notes lacking inbound links".
-            "orphans_count": vcounts.get("orphans", len(vorphans)),
-            "broken_links_count": vcounts.get("broken_links", len(vbroken)),
-            "needs_review_count": vcounts.get("needs_review", ctx.get("needs_review_count", 0)),
-            "broken_links": vbroken[:6],
-            "orphans": vorphans[:4],
+            "findings_total": int(ctx.get("drift_count") or 0),
+            "counts": counts,
+            # `*_sample` names the cap in the KEY, and `counts` carries the real totals: a bare
+            # `orphans` list cut to 4 read to the model as "4 orphaned notes" against 10
+            # (measured 2026-12-03), and it then blamed all 15 findings on orphans.
+            "orphans_sample": vorphans[:4],
+            "broken_links_sample": vbroken[:6],
             "stale": bool(vd.get("stale")),
         }
     else:

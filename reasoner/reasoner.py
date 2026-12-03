@@ -534,12 +534,21 @@ def summarize_collector(c):
     vd = c.get("vault_drift", {})
     if isinstance(vd, dict) and vd.get("up"):
         ctx = vd.get("context_nodes", {}) or {}
+        vcounts = (vd.get("classify", {}) or {}).get("counts", {}) or {}
+        vorphans = ctx.get("orphans", []) or []
+        vbroken = ctx.get("broken_links", []) or []
         out["vault_drift"] = {
             "up": True,
             "attention": ctx.get("attention"),
             "drift_count": ctx.get("drift_count", 0),
-            "broken_links": ctx.get("broken_links", [])[:6],
-            "orphans": ctx.get("orphans", [])[:4],
+            # Per-category TOTALS beside the capped samples. A list cut to 4 with no total reads
+            # to the model as "4 orphans" — measured 2026-12-03: digest carried 10 orphans as a
+            # 4-item list and the report said "4 orphaned notes lacking inbound links".
+            "orphans_count": vcounts.get("orphans", len(vorphans)),
+            "broken_links_count": vcounts.get("broken_links", len(vbroken)),
+            "needs_review_count": vcounts.get("needs_review", ctx.get("needs_review_count", 0)),
+            "broken_links": vbroken[:6],
+            "orphans": vorphans[:4],
             "stale": bool(vd.get("stale")),
         }
     else:

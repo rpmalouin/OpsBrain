@@ -376,6 +376,37 @@ class TestSummarizeCollector:
                                       "gpu": {}, "vm": {}, "dockhand": {"up": False}})
         assert out2["dockhand"] == {"up": False}
 
+    def test_summarize_collector_vault_drift_carries_category_totals(self):
+        """A capped sample list must never be the only number: the model reads
+        "4 orphans" off a 4-item list of 10."""
+        orphans = [{"path": f"n{i}.md", "issue": "orphan note: no inbound links"} for i in range(10)]
+        c = {
+            "host": "vm", "timestamp": "t", "netdata": {"up": True, "alarms_active": []},
+            "dozzle": {"up": True}, "dockpeek": {"up": True},
+            "docker": {"containers": [], "containers_count": 0, "running": 0},
+            "gpu": {"gpus": [], "compute_processes": []},
+            "vm": {"disk_used_percent": "27"},
+            "vault_drift": {
+                "up": True, "stale": False,
+                "context_nodes": {"attention": "needs_review", "drift_count": 15,
+                                  "needs_review_count": 5, "orphans": orphans,
+                                  "broken_links": []},
+                "classify": {"counts": {"broken_links": 0, "orphans": 10,
+                                        "stale_metadata": 0, "needs_review": 5}},
+            },
+        }
+        vd = R.summarize_collector(c)["vault_drift"]
+        assert vd["drift_count"] == 15
+        assert vd["orphans_count"] == 10      # the real total, not len(sample)
+        assert len(vd["orphans"]) == 4        # sample stays capped
+        assert vd["needs_review_count"] == 5
+        assert vd["broken_links_count"] == 0
+        # and it degrades honestly when the producer ships no counts block
+        c["vault_drift"]["classify"] = {}
+        vd2 = R.summarize_collector(c)["vault_drift"]
+        assert vd2["orphans_count"] == 10     # falls back to the list it has
+        assert vd2["needs_review_count"] == 5  # from context_nodes
+
 
 # --------------------------------------------------------------------------- common
 class TestCommon:

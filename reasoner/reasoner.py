@@ -267,6 +267,163 @@ def call_ollama(prompt, model, supports_thinking=None):
     return resp
 
 
+# ------------------------------------------------------------ vLLM (OpenAI-compatible)
+# 2026-12-06: the ollama box's cards belong to vLLM since 2026-12-05, so ollama serves
+# qwen3.5:27b on CPU and a cycle measured 240-296 s. vLLM serves the SAME model on the
+# cards over the OpenAI API. Its reply is mapped back onto the /api/generate shape this
+# stage already reads (`response`, `eval_count`, `done_reason`), so everything downstream
+# — parse, sanitize, low-confidence capture — stays untouched. Ollama remains the fallback
+# backend: a dead vLLM must not silence the monitor.
+def _vllm_cfg(key, default=None):
+    return Cfg.get(f"ollama.vllm.{key}", default)
+
+
+def _vllm_key():
+    """Bearer key from a file OUTSIDE the repo (the repo is published). '' when absent."""
+    path = str(_vllm_cfg("api_key_file", "") or "")
+    if not path:
+        return ""
+    try:
+        return Path(path).read_text().strip()
+    except OSError as e:
+        log.warning("vLLM key file %s unreadable: %s", path, e)
+        return ""
+
+
+def _vllm_post(path_suffix="", body=None, timeout=None):
+    """One authenticated JSON call to the vLLM OpenAI API. Never retries a 4xx."""
+    base = str(_vllm_cfg("url", "http://10.1.10.30:8091/v1/chat/completions"))
+    if path_suffix:
+        base = base.rsplit("/v1/", 1)[0] + "/v1/" + path_suffix.lstrip("/")
+    key = _vllm_key()
+    headers = {"Content-Type": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    req = urllib.request.Request(base, data=json.dumps(body).encode() if body is not None else None,
+                                 headers=headers,
+                                 method="POST" if body is not None else "GET")
+    with urllib.request.urlopen(req, timeout=timeout or int(_vllm_cfg("timeout", 180) or 180)) as r:
+        return json.loads(r.read().decode())
+
+
+def fetch_vllm_models(timeout=5):
+    """Served ids (`{"data":[{"id":...}]}`) — the OpenAI equivalent of /api/tags."""
+    doc = _vllm_post("models", timeout=timeout)
+    return {m.get("id") for m in doc.get("data", []) if isinstance(m, dict)}
+
+
+def resolve_vllm_model(timeout=5):
+    """The configured served id, confirmed present; None when the endpoint cannot say.
+
+    Same doctrine as pick_model: only a model the config names is ever used, and a name the
+    server does not serve is a loud failure, not a silent substitution.
+    """
+    want = str(_vllm_cfg("model", "qwen3.5-27b"))
+    try:
+        served = fetch_vllm_models(timeout=timeout)
+    except Exception as e:  # noqa: BLE001 - any transport/auth failure means "not usable"
+        log.warning("vLLM model probe failed (%s): %s", _vllm_cfg("url"), e)
+        return None
+    if want in served:
+        return want
+    log.error("vLLM does not serve %r (served: %s)", want, sorted(s for s in served if s))
+    return None
+
+
+def build_chat_body(model, prompt):
+    """OpenAI-shaped body for one deterministic turn.
+
+    The prompt template is a single instruction block with the digest embedded, so it goes
+    in ONE user message — splitting it would change what the model is asked. `enable_thinking`
+    is sent per request (false) as well as set on the server: a server restarted without
+    --default-chat-template-kwargs would otherwise spend max_tokens reasoning and answer with
+    EMPTY content, the exact trap that made ollama need an explicit think:false.
+    """
+    body = {
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        "stream": False,
+        "max_tokens": int(_vllm_cfg("max_tokens", 2048) or 2048),
+        "temperature": float(_vllm_cfg("temperature", 0.2) or 0.0),
+    }
+    thinking = _vllm_cfg("enable_thinking", False)
+    if thinking is not None:
+        body["chat_template_kwargs"] = {"enable_thinking": bool(thinking)}
+    return body
+
+
+def _from_chat(resp):
+    """Map an OpenAI reply onto the /api/generate shape the rest of this stage reads."""
+    choices = resp.get("choices") or []
+    ch = choices[0] if isinstance(choices, list) and choices else {}
+    msg = ch.get("message") or {}
+    text = msg.get("content")
+    if isinstance(text, list):  # content-parts form, seen on some builds
+        text = "".join(p.get("text", "") for p in text if isinstance(p, dict))
+    text = str(text or "")
+    reasoning = str(msg.get("reasoning_content") or "")
+    if not text.strip() and reasoning:
+        # thinking ran and the answer never started — fall back rather than parse nothing
+        raise ValueError("vLLM returned reasoning with empty content "
+                         f"(finish_reason={ch.get('finish_reason')})")
+    usage = resp.get("usage") or {}
+    return {
+        "response": text,
+        "eval_count": usage.get("completion_tokens"),
+        "prompt_tokens": usage.get("prompt_tokens"),
+        "done_reason": ch.get("finish_reason"),
+        "backend": "vllm",
+    }
+
+
+def call_vllm(prompt, model):
+    resp = _vllm_post("chat/completions", body=build_chat_body(model, prompt))
+    out = _from_chat(resp)
+    _LAST_CALL.clear()
+    _LAST_CALL.update({"model": model, "thinking": False, "reason": "vLLM backend"
+                       " (enable_thinking=false)", "backend": "vllm"})
+    log.info("vllm %s: %s chars in, %s completion tokens, finish=%s",
+             model, len(prompt), out.get("eval_count"), out.get("done_reason"))
+    return out
+
+
+def backend_order():
+    """Backends to try, in order. The configured one first; ollama after it when allowed."""
+    first = str(Cfg.get("ollama.backend", "ollama") or "ollama").strip().lower()
+    if first not in ("vllm", "ollama"):
+        log.warning("unknown ollama.backend %r — using ollama", first)
+        first = "ollama"
+    if first == "vllm" and Cfg.get("ollama.fallback_on_error", True):
+        return ["vllm", "ollama"]
+    return [first]
+
+
+def call_model(prompt, order, pinned=None):
+    """Try each backend in order: (resp, model, backend, tried_a_model).
+
+    `pinned` is an operator-supplied ollama tag, so it bypasses model resolution. A backend
+    with no usable configured model is skipped (tried_a_model stays False, which the caller
+    turns into rc=3); a backend that resolves a model and then fails is logged and the next
+    one is tried (rc=4 if none answers). This split is what keeps a dead vLLM from silencing
+    the monitor while still failing loudly when NOTHING can answer.
+    """
+    tried = False
+    for backend in order:
+        m = pinned if pinned else (resolve_vllm_model() if backend == "vllm" else resolve_model())
+        if not m:
+            log.error("%s backend has no usable configured model", backend)
+            continue
+        tried = True
+        log.info("invoking %s via %s (prompt %s chars)", m, backend, len(prompt))
+        try:
+            if backend == "vllm":
+                return call_vllm(prompt, m), m, backend, True
+            return call_ollama(prompt, m, supports_thinking=fetch_capabilities(m)), m, backend, True
+        except Exception as e:  # noqa: BLE001 - any failure means "try the next backend"
+            log.error("%s call failed: %s", backend, e)
+    return None, pinned, order[-1] if order else "ollama", tried
+
+
 def render_prompt(collector_json):
     tpl = Path(TEMPLATE_PATH).read_text()
     return tpl.replace("{{ collector_json }}", collector_json) \
@@ -385,20 +542,15 @@ def main():
     manual_names = load_manual_stop_names()
     risk_summary["manual_stops"] = manual_names
 
-    model = args.model or os.environ.get("OPSBRAIN_MODEL") or resolve_model()
-    if not model:
-        log.error("no configured ollama model available; cannot reason "
-                  "(set ollama.model / fallback_model / alt_models in config)")
-        return 3
-
-    caps = fetch_capabilities(model)
     prompt = render_prompt(json.dumps(risk_summary, indent=1))
-    log.info("invoking %s via ollama (prompt %s chars)", model, len(prompt))
-    try:
-        resp = call_ollama(prompt, model, supports_thinking=caps)
-    except Exception as e:
-        log.error("ollama call failed: %s", e)
-        return 4
+    # A pinned --model / OPSBRAIN_MODEL is an OLLAMA tag, so it forces that backend. Otherwise
+    # the configured order applies: vLLM first (the cards, ~1 s), ollama second (CPU, ~250 s).
+    pinned = args.model or os.environ.get("OPSBRAIN_MODEL")
+    order = ["ollama"] if pinned else backend_order()
+    resp, model, used_backend, tried_model = call_model(prompt, order, pinned)
+    if resp is None:
+        log.error("no backend answered the reasoner prompt (tried %s)", order)
+        return 4 if tried_model else 3
     raw = resp.get("response", "")
     if args.raw:
         write_json(REPO / "logs" / "reasoner_raw.json", {"raw": raw, "model": model,
@@ -426,6 +578,7 @@ def main():
 
     decision["manual_stops"] = sorted(manual_names)
     decision["model"] = model
+    decision["backend"] = used_backend
     # Which model actually answered and whether `think` was usable — the field that
     # would have made the Sep 2026 model-swap failure obvious in one glance.
     decision["thinking"] = bool(_LAST_CALL.get("thinking"))

@@ -1,9 +1,39 @@
-# Reasoning LLM — Ollama + a per-model `think` gate
+# Reasoning LLM — vLLM (primary) / Ollama (fallback) + a per-model `think` gate
 
 Ops Brain uses a local LLM for *node-level* reasoning (warnings, recommendations,
 confidence). Cluster (federation) reasoning is deterministic — no LLM.
 
-## Install & pull the model
+## Two backends — which one answers is config, not code
+
+`ollama.backend` picks the FIRST backend; `ollama.fallback_on_error: true` adds the other.
+
+| backend | config | what it is |
+| --- | --- | --- |
+| `vllm` (primary since 2026-12-06) | `ollama.vllm.{url,model,api_key_file,timeout,max_tokens,temperature,enable_thinking}` | OpenAI `/v1/chat/completions` on the ollama box's **cards** (TP=2, `qwen3.5-27b`, 40960 ctx). Measured: 8,573-char prompt → 311 completion tokens, ~5 s end to end. |
+| `ollama` (fallback) | the `ollama.*` keys below | `/api/generate` on the same box. Since vLLM took both 5070 Ti cards on 2026-12-05 this tag runs **on CPU** — measured 240-296 s per cycle. Correct, just slow. |
+
+Why the switch: the cards stopped being ollama's. `ollama ps` on that box reports
+`size_vram: 0.0` for `qwen3.5:27b`, and the `ollamabox` federation node carries "model
+qwen3.5:27b is loaded on CPU only".
+
+Three things the vLLM path does deliberately:
+
+- **Maps the reply back onto the `/api/generate` shape** (`response`, `eval_count`,
+  `done_reason`) in `reasoner._from_chat()`, so parse / sanitize / the low-confidence record
+  read exactly what they read before. `eval_count` comes from `usage.completion_tokens`.
+- **Sends `chat_template_kwargs: {"enable_thinking": false}` per request** as well as relying
+  on the server's `--default-chat-template-kwargs`. A vLLM restarted without that flag would
+  spend `max_tokens` reasoning and answer with EMPTY content — the ollama `think:true` trap in
+  OpenAI clothes. `_from_chat()` raises when it sees `reasoning_content` with empty content,
+  so that turn falls through to the next backend instead of silently parsing nothing.
+- **Keeps the key out of the repo.** `ollama.vllm.api_key_file` (default
+  `/etc/opsbrain/vllm.key`, `0600`) is read per call — this repository is published, and no
+  restart is needed to rotate the key.
+
+Exit codes: a backend with no usable configured model ⇒ **rc=3**; backends that resolved a
+model but all failed to answer ⇒ **rc=4**. Both are logged with what was tried.
+
+## Install & pull the model (ollama backend)
 
 1. Install Ollama: `curl -fsSL https://ollama.com/install.sh | sh`
 2. Pull the reasoning model and create the 128k tag:

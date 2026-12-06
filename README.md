@@ -235,6 +235,19 @@ fallback**: if none of the named models is installed the reasoner stage fails lo
 (rc=3) rather than reasoning with a model nobody chose. **Cluster reasoning is
 deterministic (no LLM).**
 
+**Two backends, one prompt (since 2026-12-06).** vLLM took the ollama box's two cards on
+2026-12-05, so the `qwen3.5:27b` tag ollama serves there now runs on CPU (a cycle measured
+240-296 s). `ollama.backend: vllm` makes the reasoner's primary call the OpenAI-compatible
+endpoint `ollama.vllm.url` (served id `ollama.vllm.model`, bearer key read from
+`ollama.vllm.api_key_file` — outside the repo, because this repo is published), maps the
+reply back onto the `/api/generate` shape (`response`, `eval_count`, `done_reason`), and
+keeps **ollama as the fallback** when `ollama.fallback_on_error` is true. Measured: 8,573-char
+prompt -> 311 completion tokens in ~5 s end to end, valid JSON, confidence 0.92. `--model` /
+`OPSBRAIN_MODEL` pin an ollama tag and therefore force the ollama backend. `enable_thinking`
+is sent per request as `chat_template_kwargs`, because a vLLM restarted without
+`--default-chat-template-kwargs` would otherwise answer with empty content. A backend that
+resolves no model gives rc=3; every backend failing after resolving one gives rc=4.
+
 ## Files you get
 
 - `logs/collector.json`                 unified signal doc (hourly cadence; incl. `truenas`, `dockhand`, `vault_drift`, `gpu_reconcile`, `gpu.available/error`, `manual_stops`)

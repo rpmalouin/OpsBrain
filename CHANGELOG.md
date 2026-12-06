@@ -109,6 +109,18 @@ milestone).
   input; 7.2 % of 6,243 logged cycles sit below the floor, 1-5/day since the hourly retune).
 
 ### Changed
+- **The reasoner's primary backend is vLLM; ollama is the fallback.** vLLM took the ollama box's
+  two 5070 Ti cards on 2026-12-05, so `qwen3.5:27b` started running on CPU there (`ollama ps` ->
+  `size_vram: 0.0`) and a cycle went from ~15 s to 240-296 s. `ollama.backend: vllm` now calls
+  `ollama.vllm.url` (`/v1/chat/completions`, served id `qwen3.5-27b`, bearer key from
+  `ollama.vllm.api_key_file` — outside the repo, because this repo is published) and
+  `reasoner._from_chat()` maps the OpenAI reply back onto the `/api/generate` shape, so parse,
+  sanitize and the low-confidence record are untouched. `enable_thinking: false` is sent per
+  request as `chat_template_kwargs` as well as being the server default, and a reply carrying
+  `reasoning_content` with empty content raises instead of parsing nothing. `call_model()`
+  tries the configured order (`ollama.fallback_on_error`): a backend with no usable model gives
+  rc=3, all backends failing after resolving one gives rc=4. Measured on the live reasoner:
+  8,573-char prompt -> 311 completion tokens in ~5 s, valid JSON, confidence 0.92.
 - **Both surfaces are sepia, not navy — dark ink on warm paper, and the status ramp is inverted.**
   Ron cannot read the slate/navy ramp (`#0f172a` page, `#1e293b` panels, pale-slate text), so
   `ui/templates/dashboard.html` (and the style block `ui_refinements.js` injects) plus
@@ -156,6 +168,14 @@ milestone).
   named `netdata` can never hold macmon data.
 
 ### Fixed
+- **The Mac's `alerts[]` entries are strings, and the Hermes-cron page read them as dicts.**
+  `hermes_dash/collector.py:collect_macstudio` ran `a.get("severity")` over every entry, which
+  raised `AttributeError: 'str' object has no attribute 'get'` as soon as the producer reported a
+  verdict (`"cron: parity-drift last_status=error streak=3"`). That killed `/api/state?host=macstudio`
+  (the browser showed "LIVE SERVER UNREACHABLE") and made `hermes-dash-snapshot.service` fail every
+  30 minutes, so the static fallback was frozen. `_normalise_alerts()` now yields one shape for
+  both: dicts pass through untouched, strings become `{severity, name, message}` with severity
+  inferred from the text, and every entry stays counted.
 - **The permanent `smbios_memory_confirmed_loss` CRITICAL was a wrong baseline, not firmware — fixed
   at the source, and its skip entry removed.** `sources.netdata.alarms_skip` had carried the alarm as
   "a known-benign permanent CRITICAL from the GMKtec firmware". It was not benign: netdata's private

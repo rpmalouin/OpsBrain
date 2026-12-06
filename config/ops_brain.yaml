@@ -12,7 +12,10 @@ ollama:
   # 2026-11-13 and the GPUs live in the dedicated box at 10.1.10.30 (v0.40.16, no auth on the
   # LAN). That box serves exactly ONE tag, the same one hindsight uses:
   url: http://10.1.10.30:11434/api/generate
-  model: qwen3.5:27b            # 26.9B Q4_K_M, 19.94 GB, 100% VRAM across BOTH 5070 Ti cards,
+  model: qwen3.5:27b            # 26.9B Q4_K_M, 19.94 GB. The "100% VRAM across BOTH 5070 Ti
+                                # cards" that held on 2026-11-22 is NO LONGER TRUE: vLLM took
+                                # both cards on 2026-12-05 and ollama now runs this tag on CPU
+                                # (that is why `backend: vllm` below exists).
                                 # ctx 65536 (OLLAMA_CONTEXT_LENGTH on the box). Everything else
                                 # (hindsight) names this same tag, so no runner swap between us.
   # fallback_model / alt_models deliberately removed 2026-10-16: with a single installed LLM a
@@ -46,6 +49,30 @@ ollama:
     # The digest is only ~7.4k chars (~2.5k tokens), so 131072 is pure headroom here.
     num_ctx: 65536               # matches OLLAMA_CONTEXT_LENGTH on the box AND hindsight
     keep_alive: 5m
+
+  # 2026-12-06 — THE REASONER'S PRIMARY BACKEND IS vLLM, NOT OLLAMA.
+  # vLLM (TP=2, `cyankiwi/Qwen3.5-27B-AWQ-4bit`, served as qwen3.5-27b, 40960 ctx) was
+  # deployed on that box 2026-12-05 and took BOTH 5070 Ti cards. Ollama kept working only
+  # because it fell back to CPU: `ollama ps` shows size_vram 0.0 and the ollamabox node
+  # alerts "model qwen3.5:27b is loaded on CPU only". Measured effect here: cycles went
+  # from ~15 s to 240-296 s (opsbrain.log). Same model, same weights family, now on the
+  # cards — one chat completion measures 0.4 s.
+  backend: vllm                  # vllm | ollama — ollama stays configured as the fallback
+  vllm:
+    url: http://10.1.10.30:8091/v1/chat/completions
+    model: qwen3.5-27b           # the SERVED id (`--served-model-name`), not the HF repo id
+    # The bearer key lives OUTSIDE this repo because the repo is published. Written 0600
+    # root, read per call — no unit environment, so no restart is needed for a key change.
+    api_key_file: /etc/opsbrain/vllm.key
+    timeout: 180
+    max_tokens: 2048             # mirrors the ollama num_predict headroom; the JSON is ~300
+    temperature: 0.2
+    # The server is started with --default-chat-template-kwargs '{"enable_thinking": false}',
+    # but send it per request as well: a restarted server without that flag would otherwise
+    # spend max_tokens on reasoning and return EMPTY content (the same trap that made
+    # ollama need an explicit think:false — see below).
+    enable_thinking: false
+  fallback_on_error: true        # a dead vLLM must not silence the reasoner: fall back to ollama
 
 # --- Data sources ---
 sources:

@@ -28,15 +28,28 @@ TRUE now, measured on the live host (details in
   with its **own venv** `/appdata/OpsBrain/.venv` (python 3.14). Both units run that interpreter:
   the system `/usr/bin/python3` has no fastapi, and `requirements.txt` never declared the dashboard's
   deps at all — it does now (fastapi, uvicorn, jinja2, watchdog).
-- **LLM = the ollama box, `http://10.1.10.30:11434`, `qwen3.5:27b`** — the same tag and host
-  hindsight uses. There is NO local ollama on dockerVM any more.
-- **`ollama.think: false` is load-bearing.** `qwen3.5:27b` declares the `thinking` capability, and
-  OMITTING the `think` field is not "off": ollama then applies its default (thinking ON), the whole
-  `num_predict` budget goes to reasoning and `response` comes back EMPTY. Fixed in
-  `reasoner/reasoner.py:build_body`, which now writes `think: true|false` explicitly for any model
-  known to declare the capability. Measured with the reasoner's own prompt: absent -> 2048 tokens
-  burned, 0 chars out; `think: false` -> valid JSON in ~9-12 s. `think: true` took 96 s and still
-  truncated at 4096 (15.8 k chars of reasoning).
+- **LLM = the ollama box. PRIMARY BACKEND IS vLLM SINCE 2026-12-06**:
+  `http://10.1.10.30:8091/v1/chat/completions`, served id `qwen3.5-27b`
+  (`cyankiwi/Qwen3.5-27B-AWQ-4bit`, TP=2, 40960 ctx, bearer key in `/etc/opsbrain/vllm.key`
+  — outside the repo because the repo is published). **Ollama (`http://10.1.10.30:11434`,
+  `qwen3.5:27b`) is the FALLBACK backend**, not the primary: vLLM took both 5070 Ti cards on
+  2026-12-05, so ollama ran that tag on CPU (`ollama ps` -> `size_vram 0.0`) and a cycle
+  measured 240-296 s against ~15 s before. Measured on vLLM 2026-12-06: prompt 8,573 chars ->
+  308 completion tokens in 6.7 s end to end, valid JSON, conf 0.92. There is NO local ollama
+  on dockerVM any more. `ollama.backend` selects the first backend; `fallback_on_error: true`
+  tries ollama after a vLLM failure (``call_model`` in the reasoner). A backend with no
+  configured model => rc=3; configured but unreachable on every backend => rc=4.
+- **`enable_thinking: false` is sent per request to vLLM** (`chat_template_kwargs`) as well as
+  being the server's `--default-chat-template-kwargs`: a server restarted without that flag
+  would spend `max_tokens` reasoning and return EMPTY content. `_from_chat` raises on
+  "reasoning_content with empty content" so the stage falls back instead of parsing nothing.
+- **`ollama.think: false` is load-bearing (fallback path).** `qwen3.5:27b` declares the
+  `thinking` capability, and OMITTING the `think` field is not "off": ollama then applies its
+  default (thinking ON), the whole `num_predict` budget goes to reasoning and `response` comes
+  back EMPTY. Fixed in `reasoner/reasoner.py:build_body`, which now writes `think: true|false`
+  explicitly for any model known to declare the capability. Measured with the reasoner's own
+  prompt: absent -> 2048 tokens burned, 0 chars out; `think: false` -> valid JSON in ~9-12 s
+  (on the cards; on CPU the same call took ~250 s).
 - **`num_ctx: 65536`** matches the box's `OLLAMA_CONTEXT_LENGTH` and hindsight's pin, so no runner
   reload between the two consumers. `num_predict: 2048`, `timeout: 300`.
 - **Sources that are ON:** netdata (loopback 19999), dozzle (loopback 8081), dockhand (SQLite),

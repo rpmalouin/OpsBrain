@@ -415,3 +415,156 @@ def test_build_body_unknown_capability_keeps_the_old_shape():
     from reasoner import reasoner as R
     assert "think" not in R.build_body("m", "p", {}, "5m", send_think=False)
     assert R.build_body("m", "p", {}, "5m", send_think=True)["think"] is True
+
+
+# ------------------------------------------------------------------ vLLM backend (2026-12-06)
+# The ollama box's cards went to vLLM on 2026-12-05, so ollama serves qwen3.5:27b on CPU and a
+# cycle measured 240-296 s. The reasoner now calls vLLM's OpenAI-compatible endpoint first and
+# keeps ollama as the fallback. These tests pin the contract, the mapping back onto the
+# /api/generate shape everything downstream reads, and the fallback split (rc=3 vs rc=4).
+VLLM = {
+    "url": "http://10.1.10.30:8091/v1/chat/completions",
+    "model": "qwen3.5-27b",
+    "api_key_file": "/dev/null",
+    "timeout": 180,
+    "max_tokens": 2048,
+    "temperature": 0.2,
+    "enable_thinking": False,
+}
+
+
+def _cfg_with_vllm(monkeypatch, **over):
+    monkeypatch.setattr(Cfg, "data", {
+        "hostname": "testvm",
+        "ollama": {
+            "url": "http://localhost:11434/api/generate",
+            "model": PRIMARY,
+            "think": True,
+            "timeout": 120,
+            "options": {"temperature": 0.2},
+            "backend": "vllm",
+            "vllm": dict(VLLM, **over),
+            "fallback_on_error": True,
+        },
+        "actions": {"qwen_confidence_floor": 0.6},
+    })
+
+
+def test_chat_body_is_one_user_message_with_thinking_off():
+    body = R.build_chat_body("qwen3.5-27b", "DIGEST")
+    assert body["model"] == "qwen3.5-27b"
+    assert body["messages"] == [{"role": "user", "content": "DIGEST"}]
+    assert body["stream"] is False
+    assert body["max_tokens"] == 2048 and body["temperature"] == 0.2
+    # explicit, not inherited: a server restarted without --default-chat-template-kwargs would
+    # otherwise spend max_tokens reasoning and answer with empty content
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_chat_body_can_leave_thinking_unspecified(monkeypatch):
+    _cfg_with_vllm(monkeypatch, enable_thinking=None)
+    assert "chat_template_kwargs" not in R.build_chat_body("m", "p")
+
+
+def test_from_chat_maps_onto_the_generate_shape():
+    out = R._from_chat({
+        "choices": [{"message": {"content": '{"confidence":0.9}'}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 40, "completion_tokens": 135},
+    })
+    assert out["response"] == '{"confidence":0.9}'
+    assert out["eval_count"] == 135, "the low-confidence record reads eval_count"
+    assert out["done_reason"] == "stop"
+    assert out["backend"] == "vllm"
+
+
+def test_from_chat_joins_content_parts():
+    out = R._from_chat({"choices": [{"message": {"content": [{"text": "a"}, {"text": "b"}]}}]})
+    assert out["response"] == "ab"
+
+
+def test_from_chat_refuses_reasoning_with_empty_content():
+    """The ollama think:true trap in OpenAI clothes: nothing to parse, so fall back instead."""
+    with pytest.raises(ValueError):
+        R._from_chat({"choices": [{"message": {"content": "",
+                                               "reasoning_content": "thinking..."},
+                                   "finish_reason": "length"}]})
+
+
+def test_backend_order_puts_vllm_first_then_ollama(monkeypatch):
+    _cfg_with_vllm(monkeypatch)
+    assert R.backend_order() == ["vllm", "ollama"]
+
+
+def test_backend_order_honours_fallback_off(monkeypatch):
+    _cfg_with_vllm(monkeypatch)
+    Cfg.data["ollama"]["fallback_on_error"] = False
+    assert R.backend_order() == ["vllm"]
+
+
+def test_backend_order_defaults_to_and_repairs_ollama(monkeypatch):
+    _cfg_with_vllm(monkeypatch)
+    del Cfg.data["ollama"]["backend"]
+    assert R.backend_order() == ["ollama"], "an older config keeps working untouched"
+    Cfg.data["ollama"]["backend"] = "VLLM "
+    assert R.backend_order() == ["vllm", "ollama"]
+    Cfg.data["ollama"]["backend"] = "openai-ish"
+    assert R.backend_order() == ["ollama"], "an unknown backend is named and repaired, not guessed"
+
+
+def test_resolve_vllm_model_accepts_only_the_configured_id(monkeypatch):
+    _cfg_with_vllm(monkeypatch)
+    monkeypatch.setattr(R, "fetch_vllm_models", lambda timeout=5: {"qwen3.5-27b"})
+    assert R.resolve_vllm_model() == "qwen3.5-27b"
+    monkeypatch.setattr(R, "fetch_vllm_models", lambda timeout=5: {"some-other-model"})
+    assert R.resolve_vllm_model() is None, "never reason with a model nobody configured"
+
+
+def test_resolve_vllm_model_reports_an_unreachable_endpoint(monkeypatch):
+    _cfg_with_vllm(monkeypatch)
+
+    def boom(timeout=5):
+        raise OSError("connection refused")
+
+    monkeypatch.setattr(R, "fetch_vllm_models", boom)
+    assert R.resolve_vllm_model() is None
+
+
+def test_call_model_falls_back_to_ollama_when_vllm_fails(monkeypatch):
+    _cfg_with_vllm(monkeypatch)
+    monkeypatch.setattr(R, "resolve_vllm_model", lambda timeout=5: "qwen3.5-27b")
+    monkeypatch.setattr(R, "resolve_model", lambda: PRIMARY)
+    monkeypatch.setattr(R, "fetch_capabilities", lambda m, timeout=5: None)
+
+    def dead_vllm(prompt, model):
+        raise OSError("vLLM is down")
+
+    ollama_resp = {"response": '{"confidence":0.8}', "eval_count": 12}
+    monkeypatch.setattr(R, "call_vllm", dead_vllm)
+    monkeypatch.setattr(R, "call_ollama", lambda p, m, supports_thinking=None: ollama_resp)
+
+    resp, model, backend, tried = R.call_model("p", ["vllm", "ollama"])
+    assert resp is ollama_resp and model == PRIMARY and backend == "ollama" and tried is True
+
+
+def test_call_model_reports_no_model_configured(monkeypatch):
+    """rc=3 (nothing configured) is a different failure from rc=4 (configured, unreachable)."""
+    _cfg_with_vllm(monkeypatch)
+    monkeypatch.setattr(R, "resolve_vllm_model", lambda timeout=5: None)
+    monkeypatch.setattr(R, "resolve_model", lambda: None)
+    resp, _model, _backend, tried = R.call_model("p", ["vllm", "ollama"])
+    assert resp is None and tried is False
+
+
+def test_call_model_marks_a_failed_call(monkeypatch):
+    _cfg_with_vllm(monkeypatch)
+    monkeypatch.setattr(R, "resolve_vllm_model", lambda timeout=5: "qwen3.5-27b")
+    monkeypatch.setattr(R, "resolve_model", lambda: PRIMARY)
+    monkeypatch.setattr(R, "fetch_capabilities", lambda m, timeout=5: None)
+
+    def boom(*a, **k):
+        raise OSError("dead")
+
+    monkeypatch.setattr(R, "call_vllm", boom)
+    monkeypatch.setattr(R, "call_ollama", boom)
+    resp, _model, _backend, tried = R.call_model("p", ["vllm", "ollama"])
+    assert resp is None and tried is True

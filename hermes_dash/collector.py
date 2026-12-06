@@ -741,6 +741,27 @@ def collect_dockervm(ref: datetime | None = None) -> dict:
 
 
 # ---------------------------------------------------------------- Mac Studio document
+def _normalise_alerts(raw) -> list[dict]:
+    """The Mac's own curated verdicts arrive as PLAIN STRINGS (`"cron: parity-drift
+    last_status=error streak=3"`) — older producer builds sent dicts. Normalise both to one
+    shape here, because the page and its counters read `a.get("severity")` and a bare string
+    is not a document: reading it as one raised AttributeError inside /api/state, which the
+    browser reports as "server unreachable" and which killed the 30-minute snapshot unit.
+    Truncate the text, never the entry: the count is what the alert tile names."""
+    if not isinstance(raw, list):
+        return []
+    out: list[dict] = []
+    for item in raw:
+        if isinstance(item, dict):
+            out.append(item)
+            continue
+        text = str(item)[:600]
+        low = text.lower()
+        sev = "error" if ("critical" in low or "error" in low or "=fail" in low) else "warning"
+        out.append({"severity": sev, "name": text, "message": ""})
+    return out
+
+
 def collect_macstudio(ref: datetime | None = None) -> dict:
     ref = ref or now_utc()
     fresh = _file_freshness(MAC_SNAPSHOT, ref)
@@ -779,7 +800,7 @@ def collect_macstudio(ref: datetime | None = None) -> dict:
         state = OK
 
     cron = doc.get("hermes_cron") or {}
-    alerts = doc.get("alerts") or []
+    alerts = _normalise_alerts(doc.get("alerts"))
     gateway = doc.get("gateway") or {}
 
     # Schema 3 (asked for 2026-11-25, message 20261125T141718Z-c02ab9c4) adds the per-job

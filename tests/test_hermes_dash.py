@@ -323,6 +323,30 @@ def test_mac_snapshot_is_ok_and_names_failing_jobs(tree):
     assert doc["not_connected"], "the gap must be stated, not implied"
 
 
+def test_mac_alerts_may_be_plain_strings(tree):
+    """A producer verdict is a STRING in schema 3 ("cron: parity-drift last_status=error
+    streak=3"). Reading it as a dict raised AttributeError inside /api/state — the page showed
+    "server unreachable" and hermes-dash-snapshot.service had been failing every 30 min."""
+    path = C.MAC_SNAPSHOT
+    doc = json.loads(path.read_text())
+    doc["alerts"] = [
+        "cron: parity-drift last_status=error streak=3",
+        "time_machine: backup is 2 h old",
+        {"severity": "critical", "name": "old-style dict"},
+    ]
+    path.write_text(json.dumps(doc))
+
+    mac = C.collect_macstudio()          # must not raise
+    assert mac["counts"]["alerts"] == 3, "every entry counts, whatever its shape"
+    assert mac["counts"]["open_incidents"] == 2, "error in the text is an open incident"
+    assert [a["severity"] for a in mac["alerts"]] == ["error", "warning", "critical"]
+    assert mac["alerts"][0]["name"].startswith("cron: parity-drift")
+    assert mac["alerts"][2]["name"] == "old-style dict", "a dict passes through untouched"
+
+    # the same document must survive the whole-dashboard path the snapshot unit runs
+    assert C.collect_all()["hosts"]["macstudio"]["counts"]["alerts"] == 3
+
+
 @pytest.mark.parametrize(
     "age_hours,expected",
     [(0.05, C.OK), (1.0, C.STALE), (3.0, C.DEAD)],

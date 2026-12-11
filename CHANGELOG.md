@@ -168,6 +168,21 @@ milestone).
   named `netdata` can never hold macmon data.
 
 ### Fixed
+- **An incident that outlives its job is a record, not an alarm — and no longer a dead link.** Hermes
+  resolves a cron incident in the RUN path (`close_incidents_for_recovered_job`), and
+  `cron.jobs.remove_job()` clears the output folder and the notepad but never the `cron_incidents`
+  row, so deleting a job that had an open failure leaves a `detected` incident nobody can ever
+  close. The dockerVM tab put that row in **Needs attention** as `Open incident: abe53228a4a5
+  (delivery) — job no longer exists in jobs.json`, linking to `#dockervm/job/abe53228a4a5`, and the
+  drill-down answered *"No job … in the current data. It may have been deleted since this
+  snapshot."* Measured case: a 2026-09-12 `cron delivery-lane self-test` (intentional exit 7), job
+  deleted, output folder gone, incident still `detected` 90 days later. Now: the attention list
+  skips orphans (they can only link to a page that cannot exist), the **Open incidents** tile counts
+  incidents on live jobs and NAMES the rest (`0 · 1 orphaned record · job deleted`), and the
+  Incidents cards on both hosts render an orphan as a plain row tagged `job deleted` — no
+  `data-goto` — while the detail page says the job was deleted and names the one action that
+  settles the row (`hermes cron incidents ack <id>`). Still no restart: `app.js` is a static file;
+  suite 461.
 - **The Mac's `alerts[]` entries are strings, and the Hermes-cron page read them as dicts.**
   `hermes_dash/collector.py:collect_macstudio` ran `a.get("severity")` over every entry, which
   raised `AttributeError: 'str' object has no attribute 'get'` as soon as the producer reported a

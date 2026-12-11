@@ -345,11 +345,14 @@
       }
     });
     (doc.open_incidents || []).forEach(function (inc) {
-      var orphan = !inc.job_name;
+      // An incident can OUTLIVE its job: cron_incidents keeps the row, but a deleted job never runs
+      // again, so nothing will ever resolve it (resolution lives in the run path). It stays a RECORD
+      // on the Incidents card, tagged "job deleted" — never an attention item, because its link can
+      // only lead to a job detail page that cannot exist.
+      if (!inc.job_name) return;
       items.push({
-        level: orphan ? "warn" : "error",
-        text: "Open incident: " + (inc.job_name || inc.job_id || "unknown job") + " (" + inc.failure_type + ")" +
-          (orphan ? " — job no longer exists in jobs.json" : ""), 
+        level: "error",
+        text: "Open incident: " + (inc.job_name || inc.job_id || "unknown job") + " (" + inc.failure_type + ")",
         detail: "state " + inc.state + " · last seen " + fmtAgo(inc.last_seen_at) +
           (inc.error ? " · " + String(inc.error).split("\n")[0].slice(0, 160) : ""),
         host: doc.host_id,
@@ -394,17 +397,25 @@
     var gw = doc.gateway || {};
 
     var openInc = doc.open_incidents || [];
-    var oldestOpen = openInc.reduce(function (m, i) {
+    // count what the tile names: an incident whose job was deleted is a RECORD, not an open alarm —
+    // nothing will ever resolve it, and Hermes keeps the row forever. Name those beside the number.
+    var liveInc = openInc.filter(function (i) { return !!i.job_name; });
+    var orphanInc = openInc.filter(function (i) { return !i.job_name; });
+    var oldestOpen = liveInc.reduce(function (m, i) {
       var age = (Date.now() - Date.parse(i.last_seen_at)) / 1000;
       return isFinite(age) && age > m ? age : m;
     }, 0);
-    // a week-old incident on a job that no longer exists is a record, not an alarm
-    var incidentCls = !openInc.length ? "ok" : oldestOpen > 7 * 86400 ? "warn" : "crit";
+    var incidentCls = !liveInc.length ? "" : oldestOpen > 7 * 86400 ? "warn" : "crit";
+    var incidentSub = liveInc.length
+      ? "oldest " + fmtAge(oldestOpen)
+      : orphanInc.length
+        ? orphanInc.length + " orphaned record" + (orphanInc.length > 1 ? "s" : "") + " · job deleted"
+        : "none";
     var tiles =
       tile("Jobs", counts.jobs, counts.enabled + " enabled · " + counts.paused + " paused") +
       tile("Failing", counts.failing, counts.failing ? "needs a look" : "none", counts.failing ? "crit" : "ok") +
       tile("Overdue", counts.overdue, counts.overdue ? "past its grace" : "on schedule", counts.overdue ? "warn" : "ok") +
-      tile("Open incidents", counts.open_incidents, openInc.length ? "oldest " + fmtAge(oldestOpen) : "none", incidentCls) +
+      tile("Open incidents", liveInc.length, incidentSub, incidentCls) +
       tile("Gateway", gw.platforms_bad && gw.platforms_bad.length ? "degraded" : "running",
         "beat " + fmtAge(gw.heartbeat_age_s) + " ago · v" + esc(gw.version || "?"), gw.platforms_bad && gw.platforms_bad.length ? "warn" : "ok") +
       tile("Ticker", doc.ticker && doc.ticker.healthy ? "alive" : "stale",
@@ -496,9 +507,14 @@
     // incidents
     var it = '<table><thead><tr><th>Job</th><th>State</th><th>Type</th><th class="n">Last seen</th><th>Error</th></tr></thead><tbody>';
     (doc.incidents || []).slice(0, 20).forEach(function (inc) {
+      // a deleted job's incident stays in the ledger but has no detail page to open
+      var orphan = !inc.job_name;
       it +=
-        '<tr class="clickable" data-goto="' + esc(doc.host_id) + "/" + esc(inc.job_id || "") + '">' +
-        "<td>" + esc(inc.job_name || inc.job_id) + "</td>" +
+        (orphan
+          ? "<tr>"
+          : '<tr class="clickable" data-goto="' + esc(doc.host_id) + "/" + esc(inc.job_id || "") + '">') +
+        "<td>" + esc(inc.job_name || inc.job_id) +
+        (orphan ? ' <span class="tag warn">job deleted</span>' : "") + "</td>" +
         "<td>" + statusTag(inc.state) + "</td>" +
         '<td class="nowrap">' + esc(inc.failure_type) + "</td>" +
         '<td class="n nowrap">' + esc(fmtAgo(inc.last_seen_at)) + "</td>" +
@@ -672,7 +688,10 @@
       var inc = doc.incidents || [];
       var it = '<table><thead><tr><th>Job</th><th>State</th><th>Type</th><th class="n">Last seen</th><th>Error</th></tr></thead><tbody>';
       inc.forEach(function (i) {
-        it += '<tr class="clickable" data-goto="macstudio/' + esc(i.job_id) + '"><td>' + esc(mName[i.job_id] || i.job_id) + "</td>" +
+        var orphan = !mName[i.job_id];
+        it += (orphan ? "<tr>" : '<tr class="clickable" data-goto="macstudio/' + esc(i.job_id) + '">') +
+          "<td>" + esc(mName[i.job_id] || i.job_id) +
+          (orphan ? ' <span class="tag warn">job deleted</span>' : "") + "</td>" +
           "<td>" + statusTag(i.state) + '</td><td class="nowrap">' + esc(i.failure_type) + "</td>" +
           '<td class="n nowrap">' + esc(fmtAgo(i.last_seen_at)) + "</td>" +
           '<td class="muted">' + esc(String(i.error || "").split("\n")[0].slice(0, 100)) + "</td></tr>";
@@ -893,7 +912,9 @@
     var back = '<button class="back" id="backBtn">← back to ' + esc(doc.label || doc.host_id) + "</button>";
     if (!job) {
       putCard(grid, "detail", back + cardTitle("Job not found") + '<div class="empty">No job ' + esc(ui.detail.jobId) +
-        " in the current data. It may have been deleted since this snapshot.</div>", { wide: true });
+        " in jobs.json — it was deleted. Its incident and run rows stay in the cron ledger and are listed on the " +
+        "host tab tagged <span class=\"tag warn\">job deleted</span>; a deleted job never runs again, so nothing " +
+        "will resolve them unless the ledger row is acked (" + esc("hermes cron incidents ack <id>") + ").</div>", { wide: true });
       return;
     }
     if (doc.host_id === "macstudio") {

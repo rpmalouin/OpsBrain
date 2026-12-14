@@ -28,6 +28,7 @@ collector keeps going.
 import base64
 import io
 import json
+import re
 import subprocess
 import sys
 import tarfile
@@ -50,6 +51,10 @@ DEFAULT_EVENT_LIMIT = 400
 DEFAULT_REMOTE_ROOT = "/appdata"
 DEFAULT_STACKS_DIR = "A--docker_stacks"
 DEFAULT_EXTRA_COMPOSE = ["dockhand/compose.yml"]
+DEFAULT_NETDATA_URL = "http://127.0.0.1:19999"
+DEFAULT_DOZZLE_URL = "http://127.0.0.1:8082"
+ALARM_KEEP = {"CRITICAL", "WARNING", "ERROR"}
+REMOTE_HTTP_TIMEOUT_S = 5
 
 INSPECT_FMT = ("{{.Name}}|{{.Id}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|"
                "{{.State.FinishedAt}}|{{.State.StartedAt}}|{{.RestartCount}}|"
@@ -59,15 +64,20 @@ INSPECT_FMT = ("{{.Name}}|{{.Id}}|{{.State.ExitCode}}|{{.State.OOMKilled}}|"
 # --------------------------------------------------------------------------- remote script
 
 def remote_script(db_path, stacks_dir=DEFAULT_STACKS_DIR,
-                  extra_compose=None, event_limit=DEFAULT_EVENT_LIMIT):
+                  extra_compose=None, event_limit=DEFAULT_EVENT_LIMIT,
+                  netdata=None, dozzle=None):
     """The python3 program that runs ON the remote host and prints one JSON document.
 
-    It shells out to docker (ps / stats / inspect) and tar, and opens Dockhand's SQLite
-    read-only with the SAME statements the local reader uses (DOCKHAND_SQL). Sections fail
-    independently: each records its own `err` / `errors` entry instead of aborting, so a box
-    with Docker but a moved Dockhand DB still yields container health.
+    It shells out to docker (ps / stats / inspect) and tar, opens Dockhand's SQLite
+    read-only with the SAME statements the local reader uses (DOCKHAND_SQL), and asks the
+    box's OWN loopback endpoints for Netdata (`/api/v1/info`, `/api/v1/alarms?all`, one CPU
+    chart) and Dozzle (`/api/config`, `/api/version`) — both publish loopback-only there,
+    which is why the far side has to make the HTTP call. Sections fail independently: each
+    records its own `err` / `errors` entry instead of aborting.
     """
     extra_compose = list(DEFAULT_EXTRA_COMPOSE if extra_compose is None else extra_compose)
+    netdata = dict(netdata or {})
+    dozzle = dict(dozzle or {})
     tar_members = [stacks_dir] + extra_compose
     cfg = {
         "db_path": db_path,
@@ -76,6 +86,11 @@ def remote_script(db_path, stacks_dir=DEFAULT_STACKS_DIR,
         "event_limit": int(event_limit),
         "inspect_fmt": INSPECT_FMT,
         "tar_members": tar_members,
+        "netdata": {"enabled": bool(netdata.get("enabled", True)),
+                    "base_url": str(netdata.get("base_url") or DEFAULT_NETDATA_URL)},
+        "dozzle": {"enabled": bool(dozzle.get("enabled", True)),
+                   "base_url": str(dozzle.get("base_url") or DEFAULT_DOZZLE_URL)},
+        "http_timeout": REMOTE_HTTP_TIMEOUT_S,
     }
     return r'''
 import base64, json, sqlite3, subprocess
@@ -163,6 +178,38 @@ try:
         out["errors"].append("tar: " + (p.stderr or b"").decode("utf-8", "replace").strip()[:300])
 except Exception as e:
     out["errors"].append("tar: %%s: %%s" %% (type(e).__name__, e))
+
+# --- Netdata + Dozzle on the box's OWN loopback (both publish 127.0.0.1 only there)
+out["netdata"] = None
+out["dozzle"] = None
+try:
+    import urllib.error, urllib.request
+
+    def _fetch(url):
+        try:
+            with urllib.request.urlopen(url, timeout=CFG["http_timeout"]) as r:
+                return {"status": getattr(r, "status", None) or r.getcode(),
+                        "text": r.read(3000000).decode("utf-8", "replace")}
+        except urllib.error.HTTPError as e:
+            return {"status": e.code, "error": "HTTP %%s" %% e.code}
+        except Exception as e:
+            return {"status": None, "error": "%%s: %%s" %% (type(e).__name__, e)}
+
+    if CFG["netdata"]["enabled"]:
+        base = CFG["netdata"]["base_url"].rstrip("/")
+        out["netdata"] = {
+            "info": _fetch(base + "/api/v1/info"),
+            "alarms": _fetch(base + "/api/v1/alarms?all"),
+            "cpu": _fetch(base + "/api/v1/data?chart=system.cpu&after=-2&before=0&points=1&format=json"),
+        }
+    if CFG["dozzle"]["enabled"]:
+        base = CFG["dozzle"]["base_url"].rstrip("/")
+        out["dozzle"] = {
+            "config": _fetch(base + "/api/config"),
+            "version": _fetch(base + "/api/version"),
+        }
+except Exception as e:
+    out["errors"].append("http: %%s: %%s" %% (type(e).__name__, e))
 
 print(json.dumps(out))
 ''' % {"cfg": json.dumps(cfg)}
@@ -341,14 +388,118 @@ def rewrite_remote_paths(docked, mirror_root, remote_root="/appdata"):
     return docked
 
 
-def build_remote_block(label, payload, mirror_root, sd, docker_doc=None, now=None):
+def build_netdata_block(raw, skip=None, enabled=True):
+    """Reduce the remote Netdata payload to the collector's netdata block shape. Pure.
+
+    Mirrors collect_netdata(): `up` is decided by /api/v1/info answering 200, active alarms are
+    the CRITICAL/WARNING/ERROR ones (minus `alarms_skip`, config-applied HERE on the reading host),
+    and one CPU chart contributes `system_cpu_user`.
+    """
+    if not enabled:
+        return {"enabled": False}
+    raw = raw or {}
+    out = {"enabled": True, "hostname": None, "alarms": [], "api": {}, "up": False}
+    info = raw.get("info") or {}
+    if info.get("status") == 200:
+        try:
+            j = json.loads(info.get("text") or "{}")
+        except Exception:
+            j = {}
+        out["api"] = {"version": j.get("version"), "hosts": j.get("hosts-available")}
+        out["hostname"] = j.get("hostname")
+        out["up"] = True
+    else:
+        out["err"] = info.get("error") or f"HTTP {info.get('status')}"
+    skip_set = {str(n) for n in (skip or [])}
+    active, skipped = [], []
+    alarms = raw.get("alarms") or {}
+    if alarms.get("status") == 200:
+        try:
+            aj = json.loads(alarms.get("text") or "{}")
+        except Exception:
+            aj = {}
+        if not out["hostname"]:
+            out["hostname"] = aj.get("hostname")
+        al = aj.get("alarms")
+        if isinstance(al, dict):
+            for a in al.values():
+                status = a.get("status")
+                if status not in ALARM_KEEP:
+                    continue
+                name = str(a.get("name"))
+                if name in skip_set:
+                    skipped.append(name)
+                    continue
+                active.append({
+                    "name": a.get("name"), "status": status, "class": a.get("class"),
+                    "component": a.get("component"), "value": a.get("value"),
+                    "units": a.get("units"), "info": (a.get("info") or "")[:120]})
+    elif alarms.get("error"):
+        out["alarms_error"] = alarms.get("error")
+    if skipped:
+        out["alarms_skipped"] = sorted(set(skipped))
+    out["alarms_active"] = active[:60]
+    out["alarms_count"] = len(active)
+    cpu = raw.get("cpu") or {}
+    if cpu.get("status") == 200:
+        try:
+            cj = json.loads(cpu.get("text") or "{}")
+            vals = (cj.get("data") or [[]])[0]
+            cols = cj.get("labels") or []
+            if vals and len(vals) == len(cols) and "user" in cols:
+                out["system_cpu_user"] = vals[cols.index("user")]
+        except Exception:
+            pass
+    return out
+
+
+def build_dozzle_block(raw, enabled=True):
+    """Reduce the remote Dozzle probes to the collector's dozzle block shape. Pure.
+
+    Same decision table as collect_dozzle(): /api/config answering means up; a v10 /api/version
+    that answers means up; and since 2026-12-13 a 401/403 from Dozzle's own login is an UP
+    instance (auth-gated), not a dead one.
+    """
+    if not enabled:
+        return {"enabled": False}
+    raw = raw or {}
+    cfg = raw.get("config") or {}
+    if cfg.get("status") == 200:
+        try:
+            j = json.loads(cfg.get("text") or "{}")
+        except Exception:
+            j = {}
+        return {"enabled": True, "up": True, "image": j.get("name"),
+                "version": j.get("version"),
+                "auth": (j.get("features") or {}).get("auth")}
+    ver = raw.get("version") or {}
+    if ver.get("status") == 200:
+        m = re.search(r"[vV]?([0-9][0-9.]*)", str(ver.get("text") or ""))
+        return {"enabled": True, "up": True, "image": "dozzle",
+                "version": m.group(1) if m else None, "auth": False}
+    if ver.get("status") in (401, 403):
+        return {"enabled": True, "up": True, "image": "dozzle", "version": None, "auth": True,
+                "note": "auth-gated (HTTP 401 on /api/version)"}
+    err = ver.get("error") or cfg.get("error")
+    return {"enabled": True, "up": False, "err": err}
+
+
+def build_remote_block(label, payload, mirror_root, sd, docker_doc=None, now=None,
+                       netdata_cfg=None, dozzle_cfg=None):
     """Reduce one remote payload (+ the extracted mirror) into the collector's remote block. Pure
     apart from the caller-owned mirror. ``sd`` is the remote's dockhand source config."""
+    netdata_cfg = netdata_cfg or {}
+    dozzle_cfg = dozzle_cfg or {}
     docker = payload.get("docker") or {}
     docker_doc = docker_doc or build_docker_doc(docker.get("ps"), docker.get("stats"),
                                                 docker.get("inspect"))
     block = {"enabled": True, "up": not docker.get("err"), "label": label,
-             "docker": docker_doc, "dockhand": None}
+             "docker": docker_doc, "dockhand": None,
+             "netdata": build_netdata_block(payload.get("netdata"),
+                                            skip=netdata_cfg.get("alarms_skip"),
+                                            enabled=netdata_cfg.get("enabled", True)),
+             "dozzle": build_dozzle_block(payload.get("dozzle"),
+                                          enabled=dozzle_cfg.get("enabled", True))}
     if docker.get("err"):
         # Dockhands's desired-state merge needs the actual container list: with docker
         # unreachable every service would read "missing container" — report the transport fault
@@ -400,6 +551,8 @@ def collect_remote_host(key, hcfg, now=None):
         return {"enabled": False, "label": label}
     ssh_host = hcfg.get("ssh_host") or key
     sd = hcfg.get("dockhand") or {}
+    nd_cfg = hcfg.get("netdata") or {}
+    dz_cfg = hcfg.get("dozzle") or {}
     mirror_root = Path(hcfg.get("mirror_dir") or (REPO / "state" / f"remote-{key}"))
 
     script = remote_script(
@@ -407,19 +560,28 @@ def collect_remote_host(key, hcfg, now=None):
         stacks_dir=sd.get("stacks_dir", DEFAULT_STACKS_DIR),
         extra_compose=sd.get("extra_compose", DEFAULT_EXTRA_COMPOSE),
         event_limit=int(sd.get("event_limit", DEFAULT_EVENT_LIMIT)),
+        netdata=nd_cfg,
+        dozzle=dz_cfg,
     )
     payload, err = fetch_payload(ssh_host, script,
                                  timeout=int(hcfg.get("ssh_timeout_s", DEFAULT_SSH_TIMEOUT_S)))
     if payload is None:
-        return {"enabled": True, "up": False, "label": label, "err": f"unreachable: {err}",
+        unreachable = f"unreachable: {err}"
+        return {"enabled": True, "up": False, "label": label, "err": unreachable,
                 "docker": None, "dockhand": {"enabled": bool(sd.get("enabled", True)),
-                                             "up": False, "err": err}}
+                                             "up": False, "err": err},
+                "netdata": ({"enabled": True, "up": False, "err": err, "alarms_active": [],
+                             "alarms_count": 0}
+                            if nd_cfg.get("enabled", True) else {"enabled": False}),
+                "dozzle": ({"enabled": True, "up": False, "err": err}
+                           if dz_cfg.get("enabled", True) else {"enabled": False})}
     if payload.get("tar_gz_b64") and sd.get("enabled", True):
         try:
             extract_mirror(base64.b64decode(payload["tar_gz_b64"]), mirror_root)
         except Exception as e:  # noqa: BLE001
             payload.setdefault("errors", []).append(f"mirror: {type(e).__name__}: {e}")
-    return build_remote_block(label, payload, mirror_root, sd, now=now)
+    return build_remote_block(label, payload, mirror_root, sd, now=now,
+                              netdata_cfg=nd_cfg, dozzle_cfg=dz_cfg)
 
 
 def collect_remote_hosts(cfg):
@@ -441,5 +603,9 @@ def collect_remote_hosts(cfg):
                         "label": (hcfg or {}).get("label") or str(key).capitalize(),
                         "err": f"{type(e).__name__}: {e}", "docker": None,
                         "dockhand": {"enabled": True, "up": False,
-                                     "err": f"{type(e).__name__}: {e}"}}
+                                     "err": f"{type(e).__name__}: {e}"},
+                        "netdata": {"enabled": True, "up": False, "alarms_active": [],
+                                    "alarms_count": 0, "err": f"{type(e).__name__}: {e}"},
+                        "dozzle": {"enabled": True, "up": False,
+                                   "err": f"{type(e).__name__}: {e}"}}
     return out

@@ -154,6 +154,16 @@ sources:
         storm_window_s: 1800
         flap_min_transitions: 2
         image_drift_skip_local_builds: true
+      # The box's own monitoring, read on the SAME ssh call. Both publish LOOPBACK-ONLY on that
+      # host (netdata 127.0.0.1:19999, dozzle 127.0.0.1:8082), so the far-side script makes the
+      # HTTP calls and the collector reduces them to the local netdata/dozzle block shapes.
+      netdata:
+        enabled: true
+        base_url: http://127.0.0.1:19999        # loopback ON THE REMOTE HOST
+        alarms_skip: []                          # applied here at read time, same as sources.netdata
+      dozzle:
+        enabled: true
+        base_url: http://127.0.0.1:8082         # loopback ON THE REMOTE HOST (dockerVM's is 8081)
   vault_drift:
     enabled: true
     report_path: /appdata/OpsBrain/logs/vault_drift_report.json  # produced by the Hermes vault-drift cron
@@ -258,6 +268,7 @@ federation:
       kind: ollama
       ollama_url: "http://10.1.10.30:11434"
       ssh_host: ollama                  # ~/.ssh/config alias -> ron@10.1.10.30
+      remote_host: ollama               # collector.remote_hosts key for the same box (containers, netdata, dozzle)
       timeout_s: 5                      # HTTP; a wedged ollama accepts TCP and answers nothing
       ssh_timeout_s: 10
       gpu_temp_max_c: 80

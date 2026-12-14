@@ -9,8 +9,12 @@ a unified cluster** (federation) and streams everything to a real-time dashboard
 - **Poll:** Netdata, Dozzle, Dockpeek (Docker socket), `nvidia-smi`, `df`/`top`/`journalctl`,
   TrueNAS SCALE REST API, **Dockhand** (desired-state registry → drift vs actual), and the
   Hatchdoor **vault-drift** report (notify-only). Other docker hosts are read too over SSH
-  (`sources.remote_hosts`): the ollama box's Docker and its own Dockhand feed the
-  **Dockhand (Ollama)** and **Container Health (Ollama)** panels
+  (`sources.remote_hosts`): on ONE SSH call per cycle the ollama box's Docker, its own Dockhand
+  registry, its **Netdata** alarms and its **Dozzle** liveness (both loopback-only on that host)
+  are fetched into `collector.remote_hosts`. The Docker and Dockhand halves feed the
+  **Dockhand (Ollama)** / **Container Health (Ollama)** panels; the whole block feeds the daily
+  report's *Remote hosts* section, the reasoner digest, actions warnings/notifications and the
+  federation node block
 - **Reason:** a local **thinking** model via Ollama (`http://localhost:11434/api/generate`)
   for node decisions; deterministic math for cluster reasoning. Which model is used, and
   whether `think` is sent, is decided per model from Ollama's `/api/tags` + `/api/show`
@@ -44,7 +48,7 @@ a unified cluster** (federation) and streams everything to a real-time dashboard
   ui/                 real-time panel grid (FastAPI + WebSocket, :9120)
   hermes_dash/        tabbed shell (FastAPI, loopback :9130): the grid as Home + one tab per machine
   deploy/             systemd units + installer
-  tests/              pytest suite (473 tests)
+  tests/              pytest suite (492 tests)
   docs/               per-feature implementation guides
   media/              fork-owned README screenshots (re-shot when the UI changes)
   Dockerfile, docker-compose.yml, README.md, IMPLEMENTATION.md, CHANGELOG.md, .gitignore
@@ -128,8 +132,12 @@ protection, TrueNAS, federation, security, tests, troubleshooting). Release hist
    Dozzle (`:8081`), Dockpeek (`:8001` probe), `nvidia-smi`, host commands
    (`df -h`, `top`, `journalctl --since "60 min ago"`), TrueNAS SCALE (`/pool`,
    `/system/info`, `/alert/list`, `/disk`), **Dockhand** (SQLite desired-state →
-   drift vs actual) and the **Hatchdoor vault-drift report**. Also runs manual-stop
-   transition detection. Merges into one JSON doc → `logs/collector.json`.
+   drift vs actual) and the **Hatchdoor vault-drift report**. Other docker hosts
+   (`sources.remote_hosts`, the ollama box) are read read-only over the `ollama` SSH alias:
+   `docker ps/stats/inspect`, that box's Dockhand SQLite, a tar of its compose trees mirrored
+   under `state/remote-<key>/`, and its loopback Netdata + Dozzle endpoints → `remote_hosts`
+   in the same doc. Also runs manual-stop transition detection. Merges into one JSON doc →
+   `logs/collector.json`.
 2. **reasoner/reasoner.py** — renders `reasoner/prompt.txt` with a *compact risk digest*
    of the collector output, picks the first installed model from
    `ollama.model` → `fallback_model` → `alt_models`, sends `think` only if that model
@@ -142,12 +150,17 @@ protection, TrueNAS, federation, security, tests, troubleshooting). Release hist
    **action rules** plus the **manual-stop hard gate** (checked first), then executes the
    union of the model's actions + deterministic rules through SAFETY gates (dry-run,
    allow-lists, restart cap). Also dispatches **federation recommendations** (notify-only)
-   and **Dockhand / vault-drift** notices. → `logs/actions_result.json`.
+   and **Dockhand / remote-host Dockhand / vault-drift** notices (remote hosts are warnings and
+   host-prefixed notices only — no verb acts on another machine). → `logs/actions_result.json`.
 4. **federation/** (every 2 cycles) — `federation_collector.py` polls each node endpoint
    → `logs/cluster_snapshot.json`; `federation_reasoner.py` computes cluster stability,
    node ranking, and cross-node correlations → `logs/cluster_reasoner_result.json`.
+   The ollama federation node also folds the collector's `remote_hosts` block for the same box
+   into its node block (container counts, Netdata alarms, Dozzle, so cross-node correlation sees
+   them).
 5. **scheduler/scheduler.py --daemon** loops 1–4 every `interval_seconds` (3600s) and, at
-   `report.time` (23:55), emits `reports/YYYY-MM-DD.md`.
+   `report.time` (23:55), emits `reports/YYYY-MM-DD.md`, whose **Remote hosts** section lists the
+   ollama box's containers, Dockhand drift, Netdata alarms and Dozzle state.
 
 ## Action rules (config/ops_brain.yaml)
 
@@ -269,7 +282,7 @@ resolves no model gives rc=3; every backend failing after resolving one gives rc
 
 ## Tests
 
-`/usr/bin/python3 -m pytest` — **473 tests** across `tests/` (whitelist gate, deterministic rules,
+`/usr/bin/python3 -m pytest` — **492 tests** across `tests/` (whitelist gate, deterministic rules,
 output sanitization, GPU drift + GPU visibility + GPU driver reconcile, manual-stop invariant,
 TrueNAS parse, federation math & correlations, the Mac producer's snapshot digest and cron
 freshness rules, dashboard refinements, Dockhand desired-state ingest, vault-drift ingest, model

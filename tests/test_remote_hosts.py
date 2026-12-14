@@ -89,10 +89,67 @@ def test_remote_script_embeds_sql_and_inspect_format():
     assert "container_events" in script
     assert "mode=ro" in script
     assert "docker" in script
+    assert "/api/v1/alarms?all" in script
+    assert "/api/version" in script
     compile(script, "<remote>", "exec")  # must be valid python for the far side
 
 
+def test_remote_script_can_disable_netdata_and_dozzle():
+    script = rh.remote_script("/x.db", netdata={"enabled": False}, dozzle={"enabled": False})
+    cfg_line = [l for l in script.splitlines() if l.startswith("CFG = ")][0]
+    assert '"netdata": {"enabled": false' in cfg_line
+    assert '"dozzle": {"enabled": false' in cfg_line
+
+
+def test_build_netdata_block_reads_alarms_skip_and_cpu():
+    import json as _json
+    raw = {
+        "info": {"status": 200, "text": _json.dumps(
+            {"version": "v2.13.0", "hosts-available": 1, "hostname": "ollama"})},
+        "alarms": {"status": 200, "text": _json.dumps({"hostname": "ollama", "alarms": {
+            "cpu_high": {"name": "cpu_high", "status": "CRITICAL", "class": "System",
+                         "component": "CPU", "value": 99, "units": "%", "info": "cpu"},
+            "skipme": {"name": "skipme", "status": "WARNING", "component": "X"},
+            "clear_one": {"name": "clear_one", "status": "CLEAR", "component": "Y"},
+        }})},
+        "cpu": {"status": 200, "text": _json.dumps(
+            {"labels": ["time", "user", "system"], "data": [[1700000000, 1.25, 0.5]]})},
+    }
+    out = rh.build_netdata_block(raw, skip=["skipme"])
+    assert out["up"] is True
+    assert out["hostname"] == "ollama"
+    assert out["api"] == {"version": "v2.13.0", "hosts": 1}
+    assert [a["name"] for a in out["alarms_active"]] == ["cpu_high"]
+    assert out["alarms_count"] == 1
+    assert out["alarms_skipped"] == ["skipme"]
+    assert out["system_cpu_user"] == 1.25
+
+
+def test_build_netdata_block_down_and_disabled():
+    out = rh.build_netdata_block({"info": {"status": None, "error": "Connection refused"}})
+    assert out["up"] is False
+    assert "Connection refused" in out["err"]
+    assert out["alarms_count"] == 0
+    assert rh.build_netdata_block({}, enabled=False) == {"enabled": False}
+
+
+def test_build_dozzle_block_auth_gate_is_up():
+    import json as _json
+    out = rh.build_dozzle_block({"config": {"status": 404, "error": "HTTP 404"},
+                                 "version": {"status": 401, "error": "HTTP 401"}})
+    assert out["up"] is True and out["auth"] is True
+    out2 = rh.build_dozzle_block({"config": {"status": 200, "text": _json.dumps(
+        {"name": "dozzle", "version": "v11.6.2", "features": {"auth": False}})},
+        "version": {"status": 200, "text": "<pre>v11.6.2</pre>"}})
+    assert out2["up"] is True and out2["version"] == "v11.6.2" and out2["auth"] is False
+    down = rh.build_dozzle_block({"config": {"status": None, "error": "Connection refused"},
+                                  "version": {"status": None, "error": "Connection refused"}})
+    assert down["up"] is False
+    assert rh.build_dozzle_block({}, enabled=False) == {"enabled": False}
+
+
 def test_build_remote_block_end_to_end_with_mirror(tmp_path):
+    import json as _json
     mirror = tmp_path / "remote"
     tar = _tar_bytes({
         "A--docker_stacks/demo/docker-compose.yaml":
@@ -131,6 +188,11 @@ def test_build_remote_block_end_to_end_with_mirror(tmp_path):
         },
         "rows": rows,
         "errors": [],
+        "netdata": {"info": {"status": 200, "text": _json.dumps(
+            {"version": "v2.13.0", "hosts-available": 1, "hostname": "ollama"})},
+            "alarms": {"status": 200, "text": _json.dumps({"alarms": {}})}},
+        "dozzle": {"config": {"status": 404, "error": "HTTP 404"},
+                   "version": {"status": 401, "error": "HTTP 401"}},
     }
     sd = {"enabled": True, "compose_root": "/appdata/A--docker_stacks",
           "environment_id": 1, "storm_min_events": 3, "storm_window_s": 1800,
@@ -139,6 +201,9 @@ def test_build_remote_block_end_to_end_with_mirror(tmp_path):
     assert block["up"] is True
     assert block["label"] == "Ollama"
     assert block["docker"]["containers_count"] == 3
+    assert block["netdata"]["up"] is True
+    assert block["netdata"]["alarms_count"] == 0
+    assert block["dozzle"]["up"] is True and block["dozzle"]["auth"] is True
     dh = block["dockhand"]
     assert dh["up"] is True
     assert dh["normalize"] == {"stacks": 2, "services": 2, "compose_ready": 2}
@@ -199,6 +264,8 @@ def test_collect_remote_host_unreachable_never_raises(monkeypatch):
     assert "timed out" in block["err"]
     assert block["docker"] is None
     assert block["dockhand"]["up"] is False
+    assert block["netdata"]["up"] is False and "timed out" in block["err"]
+    assert block["dozzle"]["up"] is False
 
 
 def test_collect_remote_hosts_disabled_host_is_skipped(monkeypatch):

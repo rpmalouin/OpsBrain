@@ -99,7 +99,10 @@ only name a model that does not exist.
 Ollama must be reachable at the configured `url`. `keep_alive: 5m` means the model unloads
 between hourly cycles, so each cycle pays a reload (and VRAM stays free in between).
 `num_ctx` is 131072; the reasoner feeds the model a **compact risk digest**
-(`summarize_collector`) containing anomalies only, not the full container fleet.
+(`summarize_collector`) containing anomalies only, not the full container fleet. The digest also
+carries `remote_hosts` (each configured remote docker host: its docker digest, Dockhand digest,
+Netdata alarms, Dozzle liveness); the prompt marks them informational — every action verb acts on
+this host only — and `filter_llm_notices` drops a `docker_restart` naming a remote-only container.
 
 ### Why 131072 (and why 32768 used to be the ceiling)
 
@@ -140,7 +143,9 @@ baseline and no thresholds:
 - **`docker_prune` is never the model's call.** The verb ignores its target and prunes the whole
   host; disk pressure is the deterministic disk rule's job and it raises the prune itself. The
   prompt forbids the verb outright, and `filter_llm_notices` drops a model `notify` that restates an
-  orphan the dockhand rule already reported (the two claim classes the pipeline owns).
+  orphan the dockhand rule already reported, and a `docker_restart` naming a container that
+  exists only on a REMOTE host (the verb runs this host's docker; the claim classes the pipeline
+  owns).
 - **`gpu_drift` must be a copy of the state's `drift_flags`.** The flags come from the collector's
   deterministic detector; a model that re-derives them invents the thresholds (*"8.93 W exceeds
   the idle max of 8.5 W"* against a configured 40 W) and triggers critical alerts. Since

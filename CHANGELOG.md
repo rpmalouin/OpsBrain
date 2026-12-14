@@ -8,6 +8,21 @@ milestone).
 ## [Unreleased]
 
 ### Added
+- **Remote-host data reaches every report (2026-12-14).** The ollama box's Netdata (`127.0.0.1:19999`)
+  and Dozzle (`127.0.0.1:8082`) — both loopback-only there — are fetched on the same SSH call that
+  already reads its Docker and Dockhand (`sources.remote_hosts.ollama.netdata` / `.dozzle`) and
+  reduced to the local `netdata` / `dozzle` block shapes (`build_netdata_block`,
+  `build_dozzle_block`; a 401 from Dozzle's own login is UP with `auth: true`, same rule as the
+  local probe). Reporting now carries the remote host everywhere: the **daily report** gains a
+  `## Remote hosts` section with Ollama's container table (state, CPU, RAM, restarts), Dockhand
+  drift detail, Netdata alarms and Dozzle state; the **reasoner digest** adds `remote_hosts`
+  (docker / dockhand / netdata / dozzle) with a prompt rule that remote hosts are informational
+  and a `filter_llm_notices` class that drops a `docker_restart` naming a remote-only container;
+  **deterministic rules** emit remote Netdata-alarm, dozzle-down, restart-loop and unreachable
+  warnings (never a remediation rule); `remote_host_actions` dispatches host-prefixed
+  `notify_dockhand_drift` events ("Ollama: Dockhand drift (1): …") and `actions_result` carries a
+  `remote_hosts` block; the **federation ollama node** merges containers / Netdata alarms / Dozzle
+  from `remote_hosts` (`ollama_node.merge_remote`). +19 tests (492 total).
 - **Per-host Dockhand and Container Health cards, starting with the ollama box (2026-12-14).**
   The main grid now shows **Dockhand (DockerVM)** beside **Dockhand (Ollama)**, and the last two
   panels are **Container Health (DockerVM)** and **Container Health (Ollama)**.

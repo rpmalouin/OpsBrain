@@ -443,6 +443,30 @@ def deterministic_rules(coll, st, baseline):
     for a in (coll.get("netdata", {}).get("alarms_active", []) or [])[:10]:
         warnings.append(f"netdata[{a.get('status')}] {a.get('name')} ({a.get('component')})")
 
+    # 5b) Remote hosts (collector.remote_hosts): their Netdata alarms, Dozzle liveness and
+    # restart-loop containers become WARNINGS ONLY. Every remediation verb in this engine acts
+    # on THIS host's docker/systemd; a remote container is never a restart target here (and
+    # filter_llm_notices drops any LLM docker_restart that names a remote-only container).
+    for key, b in (coll.get("remote_hosts") or {}).items():
+        if not isinstance(b, dict) or b.get("enabled") is False:
+            continue
+        label = b.get("label") or key
+        if not b.get("up"):
+            warnings.append(f"{label} host unreachable ({b.get('err') or 'no data'})")
+            continue
+        nd = b.get("netdata") or {}
+        if nd.get("enabled") is not False:
+            if nd.get("up"):
+                for a in (nd.get("alarms_active") or [])[:10]:
+                    warnings.append(f"{label} netdata[{a.get('status')}] {a.get('name')} ({a.get('component')})")
+            else:
+                warnings.append(f"{label} netdata unreachable ({nd.get('err') or 'no response'})")
+        dz = b.get("dozzle") or {}
+        if dz.get("enabled") is not False and not dz.get("up"):
+            warnings.append(f"{label} dozzle service is down ({dz.get('err') or 'no response'})")
+        for name in ((b.get("docker") or {}).get("restarting") or []):
+            warnings.append(f"{label} container {name} in restart loop")
+
     # 6) disk -> prune + notify warning
     try:
         disk = float(coll.get("vm", {}).get("disk_used_percent"))
@@ -514,23 +538,50 @@ def sustained_cpu_evidence(rule_actions):
 ORPHAN_CLAIM_TOKENS = ("orphan", "unused", "not in any stack", "missing container", "no longer")
 
 
+def remote_only_containers(coll):
+    """Lowercased container names that exist ONLY on a remote host (not in this host's docker).
+
+    A name present on BOTH hosts is excluded: an action naming it would hit the local container,
+    which the allow-list already gates. Only the remote-only names are un-actionable here.
+    """
+    local = {str((c or {}).get("name") or "").lower()
+             for c in ((coll.get("docker") or {}).get("containers") or [])}
+    names = set()
+    for b in (coll.get("remote_hosts") or {}).values():
+        if not isinstance(b, dict) or b.get("enabled") is False:
+            continue
+        for c in ((b.get("docker") or {}).get("containers") or []):
+            n = str((c or {}).get("name") or "").lower()
+            if n and n not in local:
+                names.add(n)
+    return names
+
+
 def filter_llm_notices(actions, coll, sustained):
     """Drop LLM-authored notices that restate a condition the deterministic rules already report.
 
-    Two claim classes so far:
+    Three claim classes so far:
       * a container-CPU fault with no sustained-CPU evidence (a single `docker stats` sample),
       * an orphan/unused-container notice — `dockhand_drift_actions` dispatches
         `notify_dockhand_drift` for each orphan every cycle, and the model re-reporting it just
         doubles the ticker (measured 2026-10-27: 2 of 3 runs still did, after the prompt told it
-        not to).
+        not to),
+      * a `docker_restart` naming a container that lives only on a REMOTE host — the verb runs
+        this host's `docker restart`, so it cannot act there (and the allow-list would block it
+        anyway); the remote host's problems are reported as warnings, not restarts.
 
     Returns (kept, dropped). Everything else passes through untouched: this gate is about claims
     the pipeline already owns, not about Qwen's freedom to report."""
     containers = coll.get("docker", {}).get("containers", []) or []
     dash = (coll.get("dockhand") or {}).get("dashboard") or {}
     orphaned = {str(n) for n in (dash.get("orphaned_containers") or [])}
+    remote_only = remote_only_containers(coll)
     kept, dropped = [], []
     for a in actions or []:
+        if str(a.get("type") or "") == "docker_restart":
+            if str(a.get("target") or "").lower() in remote_only:
+                dropped.append(a)
+                continue
         if str(a.get("type") or "") == "notify":
             msg = str(a.get("target") or "")
             name = container_named_in(msg, containers)
@@ -839,16 +890,9 @@ def _merge_warnings(qwen_warnings, rule_warnings):
     return merged
 
 
-def dockhand_drift_actions(coll, engine):
-    """Surface Dockhand desired-state drift as NOTIFY-ONLY events.
-
-    Dockhand tells us the desired state vs what's actually running (image /
-    state / volume / policy drift, restart storms, health flaps, orphans). These
-    are informational — the module ends at dashboard/reasoner context and never
-    proposes a docker_restart, so Manual-Stop Protection and the allow-list are
-    not circumnavigated. Returns a list of {verb, target, reason} records.
-    """
-    dh = coll.get("dockhand", {}) if isinstance(coll, dict) else {}
+def _dockhand_drift_notify(dh, engine, prefix=""):
+    """Dispatch NOTIFY-ONLY events for one Dockhand doc. `prefix` (e.g. "Ollama: ") marks a
+    remote host's items so the ticker names the machine; empty for the local host."""
     if not isinstance(dh, dict) or not dh.get("up"):
         return []
     classified = dh.get("classify", {}) or {}
@@ -863,7 +907,7 @@ def dockhand_drift_actions(coll, engine):
                 svc = str(it.get("service") or "")
                 cause = str(it.get("cause") or kind)
                 items.append(f"{svc}:{cause}" if svc else cause)
-        msg = f"Dockhand drift ({drift_count}): " + "; ".join(items[:6])
+        msg = f"{prefix}Dockhand drift ({drift_count}): " + "; ".join(items[:6])
         # dispatch() owns the notification and uses the REASON as the ticker text, so every
         # reason below is self-contained — the target stays a name/list/count for the record
         # and must not be relied on as the message (NOTIFY[...] used to read "3"/"sonarr").
@@ -871,15 +915,15 @@ def dockhand_drift_actions(coll, engine):
     for s in correlated.get("restart_storms") or []:
         results.append(engine.dispatch(
             "notify_dockhand_drift", s.get("service"),
-            f"Dockhand restart storm {s.get('service')}: {s.get('count')} in {s.get('window_min')}m"))
+            f"{prefix}Dockhand restart storm {s.get('service')}: {s.get('count')} in {s.get('window_min')}m"))
     for f in correlated.get("health_flaps") or []:
         results.append(engine.dispatch(
             "notify_dockhand_drift", f.get("service"),
-            f"Dockhand health flap {f.get('service')}: {f.get('toggle_count')} toggles in {f.get('window_min')}m"))
+            f"{prefix}Dockhand health flap {f.get('service')}: {f.get('toggle_count')} toggles in {f.get('window_min')}m"))
     for name in (dash.get("orphaned_containers") or [])[:5]:
         results.append(engine.dispatch(
             "notify_dockhand_drift", name,
-            f"Dockhand orphan: {name} not in any stack"))
+            f"{prefix}Dockhand orphan: {name} not in any stack"))
     # A stale event window is reported AS stale. Before 2026-11-23 this case emitted
     # "Dockhand restart storm <name>: 8 in 30m" every hour for a container that had
     # been gone for 13 hours, because the 30-minute window was anchored on the newest
@@ -890,9 +934,40 @@ def dockhand_drift_actions(coll, engine):
         names = ", ".join(f"{s.get('service')} ({s.get('count')})" for s in suppressed[:3])
         results.append(engine.dispatch(
             "notify_dockhand_drift", names,
-            f"Dockhand event archive quiet {archive.get('age_hours')}h "
+            f"{prefix}Dockhand event archive quiet {archive.get('age_hours')}h "
             f"(newest {archive.get('newest_event_at') or 'none'}), so "
             f"{len(suppressed)} restart candidate(s) are historical, not current: {names}"))
+    return results
+
+
+def dockhand_drift_actions(coll, engine):
+    """Surface Dockhand desired-state drift as NOTIFY-ONLY events.
+
+    Dockhand tells us the desired state vs what's actually running (image /
+    state / volume / policy drift, restart storms, health flaps, orphans). These
+    are informational — the module ends at dashboard/reasoner context and never
+    proposes a docker_restart, so Manual-Stop Protection and the allow-list are
+    not circumnavigated. Returns a list of {verb, target, reason} records.
+    """
+    dh = coll.get("dockhand", {}) if isinstance(coll, dict) else {}
+    return _dockhand_drift_notify(dh, engine)
+
+
+def remote_host_actions(coll, engine):
+    """Remote-host Dockhand drift as NOTIFY-ONLY events, prefixed with the host label.
+
+    Same rules as the local dockhand pass (drift, storms, flaps, orphans, quiet archive),
+    dispatched for every enabled remote host whose dockhand doc is up. NEVER a remediation:
+    the verbs act on this host's docker only. Returns the dispatched records.
+    """
+    results = []
+    for key, b in (coll.get("remote_hosts") or {}).items():
+        if not isinstance(b, dict) or b.get("enabled") is False:
+            continue
+        dh = b.get("dockhand")
+        if isinstance(dh, dict) and dh.get("up"):
+            label = b.get("label") or key
+            results += _dockhand_drift_notify(dh, engine, prefix=f"{label}: ")
     return results
 
 
@@ -1096,6 +1171,9 @@ def main():
     # Dockhand desired-state drift (notify-only, never remediate).
     dockhand_recs = dockhand_drift_actions(coll, engine)
 
+    # Remote hosts' Dockhand drift (notify-only, host-prefixed; never remediated from here).
+    remote_recs = remote_host_actions(coll, engine)
+
     # Hatchdoor vault drift (notify-only, never remediate the vault).
     vault_drift_recs = vault_drift_actions(coll, engine)
 
@@ -1137,6 +1215,22 @@ def main():
         "dockhand": {
             "enabled": bool((coll.get("dockhand", {}) or {}).get("up")),
             "notifications": dockhand_recs,
+        },
+        "remote_hosts": {
+            "enabled": bool(coll.get("remote_hosts")),
+            "notifications": remote_recs,
+            "hosts": {
+                key: {
+                    "label": b.get("label") or key,
+                    "up": bool(b.get("up")),
+                    "containers_running": ((b.get("docker") or {}).get("running")),
+                    "containers_total": ((b.get("docker") or {}).get("containers_count")),
+                    "netdata_alarms": ((b.get("netdata") or {}).get("alarms_count")),
+                    "dozzle_up": ((b.get("dozzle") or {}).get("up")),
+                }
+                for key, b in (coll.get("remote_hosts") or {}).items()
+                if isinstance(b, dict) and b.get("enabled") is not False
+            },
         },
         "vault_drift": {
             "enabled": bool((coll.get("vault_drift", {}) or {}).get("up")),

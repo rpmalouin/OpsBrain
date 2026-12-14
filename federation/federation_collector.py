@@ -31,7 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from common import Cfg, REPO, get_logger, write_json  # noqa: E402
+from common import Cfg, REPO, get_logger, read_json, write_json  # noqa: E402
 
 log = get_logger("federation_collector")
 
@@ -90,6 +90,33 @@ def _empty_node(node_type):
             "alerts_count": 0}
 
 
+def _remote_host_block(node):
+    """Find the collector's remote_hosts block for an `ollama` node.
+
+    The collector reads the box's docker / Dockhand / Netdata / Dozzle over the same ssh alias
+    every cycle and stores it in collector.json["remote_hosts"]. Match by explicit
+    `remote_host:` config first, then ssh_host, then the node's own name. Never raises: no
+    collector file or no matching entry -> None (the node simply keeps its polled fields).
+    """
+    try:
+        coll = read_json(Cfg.resolve("paths.collector_json"), {}) or {}
+        hosts = coll.get("remote_hosts") or {}
+        if not isinstance(hosts, dict) or not hosts:
+            return None
+        by_lower = {str(k).lower(): k for k in hosts}
+        for cand in (node.get("remote_host"), node.get("ssh_host"), node.get("name")):
+            if not cand:
+                continue
+            if cand in hosts:
+                return hosts.get(cand)
+            hit = by_lower.get(str(cand).lower())
+            if hit:
+                return hosts.get(hit)
+    except Exception:  # noqa: BLE001 - a merge lookup must never take the cluster poll down
+        return None
+    return None
+
+
 def _collect_node(node, timeout):
     """Fetch one node's snapshot and reduce it to a compact telemetry block.
 
@@ -106,8 +133,14 @@ def _collect_node(node, timeout):
     if str(node.get("kind") or "opsbrain").lower() == "ollama":
         # The ollama box (10.1.10.30): no agent installed there, so this is a poller — the HTTP
         # API plus nvidia-smi over SSH. See federation/ollama_node.py for the wedge handling.
+        # The collector's own remote_hosts block for the same box (containers, Dockhand,
+        # Netdata alarms, Dozzle) is folded in so the cluster view carries them too.
         from federation import ollama_node
-        return ollama_node.collect(node, log=log)
+        node_dict = ollama_node.collect(node, log=log)
+        remote = _remote_host_block(node)
+        if remote:
+            node_dict = ollama_node.merge_remote(node_dict, remote)
+        return node_dict
     node_type = node.get("type")
     endpoint = node.get("collector_endpoint")
     if not endpoint:

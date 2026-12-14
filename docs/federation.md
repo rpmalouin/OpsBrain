@@ -127,6 +127,11 @@ the file already does (farmore than the poll's 2-hour cadence versus the produce
 reintroduce a pinned address, which is the failure mode this kind exists to delete. If a host runs
 `macmon serve` for its own tools, keep it on loopback — it has no auth and no TLS.
 
+The `ollama` node (`kind: ollama`) also folds in the collector's `remote_hosts` block for the same
+box (`remote_host` / `ssh_host` match): its container counts (`containers: {running, total}`),
+Netdata alarms (appended to `raw.collector.netdata.alarms_active` and counted in `anomalies` /
+`alerts_count`, so cross-node correlation sees them) and Dozzle liveness (`dozzle.up`).
+
 `raw` is deliberately **compact** (alert tokens + GPU drift flags, nothing else): it exists so the
 reasoner can correlate signals across nodes, and attaching the whole collector document there once grew
 the cluster snapshot from ~0.5 KB to ~255 KB per cycle for no added signal. A snapshot-sourced node

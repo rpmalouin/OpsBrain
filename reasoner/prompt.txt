@@ -75,6 +75,15 @@ Quote the counts exactly: "10 orphan notes and 5 items needing review", never "1
 notes". A finding whose issue text is not about inbound links is not an orphan; when the counts
 and a sample disagree, the counts are right.
 
+REMOTE HOSTS ARE INFORMATIONAL. `remote_hosts` describes OTHER machines (each entry names its
+host, and carries its containers, Dockhand drift, Netdata alarms and Dozzle liveness). No action
+you propose acts on them: `docker_restart`, `service_restart`, `gpu_kill` and `docker_prune` all
+run on THIS host only. NEVER propose an action whose target is a container or unit on a remote
+host — such a proposal is dropped or blocked. You MAY report a remote host's active Netdata
+alarms, a container that is not running, or its Dockhand drift in `warnings` and in `summary`,
+naming the host it is on. Do not repeat a remote Dockhand orphan, restart storm or health flap:
+the dockhand rule already notifies those (exactly as for the local host).
+
 Restricted perimeter: Hermes Ops Brain may take the above actions. Do NOT invent
 verbs. Only propose an action when there is concrete evidence in the state.
 A clean / healthy system is a perfectly good answer with empty warnings and

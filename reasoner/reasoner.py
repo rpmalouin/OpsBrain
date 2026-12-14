@@ -614,6 +614,95 @@ def pct(v):
         return None
 
 
+def _docker_digest(dock):
+    """Compact docker-section digest: counts, plus only the containers that look wrong."""
+    dock = dock or {}
+    containers = dock.get("containers", []) or []
+    restarting = [co["name"] for co in containers if co.get("restarting")]
+    unhealthy = [co["name"] for co in containers
+                 if co.get("state") == "running" and "unhealthy" in (co.get("status") or "").lower()]
+    with_loops = [co["name"] for co in containers if (co.get("restart_count") or 0) >= 3]
+    # threshold anomalies
+    hot = []
+    for co in containers:
+        st = co.get("stats") or {}
+        cpu, mem = pct(st.get("cpu_percent")), pct(st.get("mem_percent"))
+        if (cpu is not None and cpu > 80) or (mem is not None and mem > 90):
+            hot.append({"name": co["name"], "cpu_percent": cpu, "mem_percent": mem})
+    return {
+        "containers_count": dock.get("containers_count"), "running": dock.get("running"),
+        "restarting": restarting, "unhealthy": unhealthy,
+        "restart_loops (>=3)": with_loops,
+        "over_dev_containers": hot[:10],
+        # only flag containers in a problematic state, not the full fleet
+        "flagged_containers": [{"name": co["name"], "state": co.get("state"),
+                                "restart_count": co.get("restart_count")}
+                               for co in containers
+                               if co.get("restarting") or co.get("state") == "exited"
+                               or (co.get("restart_count") or 0) >= 2][:30],
+    }
+
+
+def _dockhand_digest(dh):
+    """Compact Dockhand drift digest (used for the local doc and each remote host's)."""
+    if isinstance(dh, dict) and dh.get("up"):
+        ctx = dh.get("context_nodes", {}) or {}
+        dash = dh.get("dashboard", {}) or {}
+        cls = dh.get("classify", {}) or {}
+        return {
+            "up": True,
+            "attention": ctx.get("attention"),
+            "drift_summary": ctx.get("drift_summary"),
+            "drift_count": cls.get("drift_count", 0),
+            "state_drift": (cls.get("state_drift_items") or [])[:10],
+            "image_drift": (cls.get("image_drift_items") or [])[:5],
+            "restart_storms": (dh.get("correlate", {}) or {}).get("restart_storms", [])[:5],
+            "health_flaps": (dh.get("correlate", {}) or {}).get("health_flaps", [])[:5],
+            "orphaned": dash.get("orphaned_containers", [])[:10],
+        }
+    return {"up": bool(isinstance(dh, dict) and dh.get("up"))}
+
+
+def _remote_hosts_digest(c):
+    """Compact digest of `collector.remote_hosts` (other docker hosts, read over SSH).
+
+    Per host: its docker digest (same shape as the local one), its Dockhand digest (same
+    helper), its Netdata alarms and its Dozzle liveness. An unreachable host says so and
+    carries nothing else — never invent health from absent data.
+    """
+    out = {}
+    for key, b in (c.get("remote_hosts") or {}).items():
+        if not isinstance(b, dict) or b.get("enabled") is False:
+            continue
+        entry = {"host": b.get("label") or key, "up": bool(b.get("up"))}
+        if b.get("err"):
+            entry["err"] = str(b.get("err"))[:200]
+        if not b.get("up"):
+            entry["docker"] = None
+            out[key] = entry
+            continue
+        dock = b.get("docker") or {}
+        if dock:
+            entry["docker"] = _docker_digest(dock)
+        dh = b.get("dockhand")
+        if isinstance(dh, dict):
+            entry["dockhand"] = _dockhand_digest(dh)
+        nd = b.get("netdata") or {}
+        if isinstance(nd, dict) and nd.get("enabled") is not False:
+            entry["netdata"] = {"up": bool(nd.get("up")),
+                                "alarms_count": nd.get("alarms_count", 0),
+                                "alarms_active": (nd.get("alarms_active") or [])[:30]}
+            if nd.get("err") and not nd.get("up"):
+                entry["netdata"]["err"] = str(nd.get("err"))[:160]
+        dz = b.get("dozzle") or {}
+        if isinstance(dz, dict) and dz.get("enabled") is not False:
+            entry["dozzle"] = {"up": bool(dz.get("up")), "auth": dz.get("auth")}
+            if dz.get("err"):
+                entry["dozzle"]["err"] = str(dz.get("err"))[:160]
+        out[key] = entry
+    return out
+
+
 def summarize_collector(c):
     """Build a compact risk digest so Qwen's context stays small (avoids the 9k-token short-circuit)."""
     out = {"host": c.get("host"), "timestamp": c.get("timestamp")}
@@ -631,30 +720,7 @@ def summarize_collector(c):
                        else {"enabled": False, "note": "source disabled — not a finding"})
 
     dock = c.get("docker", {})
-    containers = dock.get("containers", [])
-    restarting = [co["name"] for co in containers if co.get("restarting")]
-    unhealthy = [co["name"] for co in containers
-                 if co.get("state") == "running" and "unhealthy" in (co.get("status") or "").lower()]
-    with_loops = [co["name"] for co in containers if (co.get("restart_count") or 0) >= 3]
-    # threshold anomalies
-    hot = []
-    for co in containers:
-        st = co.get("stats") or {}
-        cpu, mem = pct(st.get("cpu_percent")), pct(st.get("mem_percent"))
-        if (cpu is not None and cpu > 80) or (mem is not None and mem > 90):
-            hot.append({"name": co["name"], "cpu_percent": cpu, "mem_percent": mem})
-    out["docker"] = {
-        "containers_count": dock.get("containers_count"), "running": dock.get("running"),
-        "restarting": restarting, "unhealthy": unhealthy,
-        "restart_loops (>=3)": with_loops,
-        "over_dev_containers": hot[:10],
-        # only flag containers in a problematic state, not the full fleet
-        "flagged_containers": [{"name": co["name"], "state": co.get("state"),
-                                "restart_count": co.get("restart_count")}
-                               for co in containers
-                               if co.get("restarting") or co.get("state") == "exited"
-                               or (co.get("restart_count") or 0) >= 2][:30],
-    }
+    out["docker"] = _docker_digest(dock)
     # 2026-11-22: a host with NO GPU must not hand the model an error to reason about. The
     # collector still runs its probe (and reports `available: false` + "No such file or
     # directory: 'nvidia-smi'"), which read as "GPU monitoring unavailable" every cycle. When
@@ -666,23 +732,12 @@ def summarize_collector(c):
     else:
         out["gpu"] = c.get("gpu", {})
     # Dockhand desired-state drift — compact so it stays out of the token budget.
-    dh = c.get("dockhand", {})
-    if isinstance(dh, dict) and dh.get("up"):
-        ctx = dh.get("context_nodes", {}) or {}
-        dash = dh.get("dashboard", {}) or {}
-        out["dockhand"] = {
-            "up": True,
-            "attention": ctx.get("attention"),
-            "drift_summary": ctx.get("drift_summary"),
-            "drift_count": dh.get("classify", {}).get("drift_count", 0),
-            "state_drift": (dh.get("classify", {}) or {}).get("state_drift_items", [])[:10],
-            "image_drift": (dh.get("classify", {}) or {}).get("image_drift_items", [])[:5],
-            "restart_storms": (dh.get("correlate", {}) or {}).get("restart_storms", [])[:5],
-            "health_flaps": (dh.get("correlate", {}) or {}).get("health_flaps", [])[:5],
-            "orphaned": dash.get("orphaned_containers", [])[:10],
-        }
-    else:
-        out["dockhand"] = {"up": bool(isinstance(dh, dict) and dh.get("up"))}
+    out["dockhand"] = _dockhand_digest(c.get("dockhand", {}))
+    # Other docker hosts (the ollama box): containers, Dockhand drift, Netdata alarms, Dozzle.
+    # Informational only — every action verb acts on THIS host (see prompt.txt).
+    remote = _remote_hosts_digest(c)
+    if remote:
+        out["remote_hosts"] = remote
     # Hatchdoor vault drift — compact so it stays out of the token budget.
     vd = c.get("vault_drift", {})
     if isinstance(vd, dict) and vd.get("up"):

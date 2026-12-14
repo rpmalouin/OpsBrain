@@ -55,7 +55,9 @@ list of log files streamed on change).
    entries each add their own pair of cards. The reasoner digest does NOT yet include the
    remote hosts — monitoring and Telegram alerting still cover DockerVM only.
 10. **Daily Report Preview** — last-24h summary, anomaly/remediation/drift-event counts,
-    link to the full report at `/report`. The report page carries its own way back: a red
+    link to the full report at `/report`. The report includes a **Remote hosts** section: per
+    remote docker host its container table (state, CPU, RAM, restarts), Dockhand drift detail,
+    Netdata active alarms and Dozzle liveness (or `Unreachable: <reason>`). The report page carries its own way back: a red
     X pinned top-left (and Escape) with a relative `./` href, which resolves to `/` at
     OpsBrain's origin and to `/fleet/` when the app is embedded in the Hermes jobs Home
     iframe. Clicking the Hermes jobs **Home** tab also reloads the embed to the dashboard.

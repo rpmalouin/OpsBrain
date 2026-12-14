@@ -20,6 +20,101 @@ from common import Cfg, REPO, get_logger, read_json  # noqa: E402
 log = get_logger("report")
 
 
+def remote_hosts_section(coll):
+    """Render the '## Remote hosts' report section from `collector.remote_hosts`.
+
+    One block per enabled remote docker host (the ollama box): its containers (table), its
+    Dockhand drift, its Netdata alarm state and its Dozzle liveness — the same data the
+    dashboard cards and the reasoner digest read. Returns '' when there is no remote-host
+    data (or every entry is disabled), so a single-host install renders exactly as before.
+    """
+    hosts = coll.get("remote_hosts") or {}
+    if not isinstance(hosts, dict):
+        return ""
+    blocks = []
+    for key, b in hosts.items():
+        if not isinstance(b, dict) or b.get("enabled") is False:
+            continue
+        label = b.get("label") or key
+        L = [f"### {label} (`{key}`)", ""]
+        docker = b.get("docker") or {}
+        if not docker:
+            L.append(f"- **Unreachable**: {b.get('err') or 'no data'}")
+            L.append("")
+            blocks.append("\n".join(L))
+            continue
+        conts = docker.get("containers") or []
+        not_running = [f"{c.get('name')} ({c.get('state')})" for c in conts
+                       if c.get("state") != "running"]
+        unhealthy = docker.get("unhealthy") or []
+        L.append(f"- Containers: **{docker.get('containers_count', '?')} total, "
+                 f"{docker.get('running', '?')} running**")
+        if not_running:
+            L.append(f"    - not running: {', '.join(not_running)}")
+        if unhealthy:
+            L.append(f"    - unhealthy: {', '.join(unhealthy)}")
+        if docker.get("restarting"):
+            L.append(f"    - restarting: {', '.join(docker.get('restarting') or [])}")
+        if conts:
+            L.append("")
+            L.append("| Container | State | CPU | RAM | Restarts |")
+            L.append("|---|---|--:|--:|--:|")
+            for c in conts:
+                st = c.get("stats") or {}
+                L.append(f"| {c.get('name')} | {c.get('state')} | "
+                         f"{st.get('cpu_percent') or '—'} | {st.get('mem_percent') or '—'} | "
+                         f"{c.get('restart_count') or 0} |")
+        L.append("")
+        # Dockhand drift
+        dh = b.get("dockhand") or {}
+        if dh.get("enabled") is False:
+            L.append("- Dockhand: disabled")
+        elif dh.get("up"):
+            cl = dh.get("classify") or {}
+            dash = dh.get("dashboard") or {}
+            corr = dh.get("correlate") or {}
+            ctx = dh.get("context_nodes") or {}
+            L.append(f"- Dockhand drift: **{cl.get('drift_count', 0)}** — "
+                     f"{ctx.get('drift_summary') or 'no drift'}")
+            if dash.get("stack_drift"):
+                L.append(f"    - stacks drifting: {', '.join(dash.get('stack_drift') or [])}")
+            for s in (corr.get("restart_storms") or [])[:4]:
+                L.append(f"    - restart storm: {s.get('service')} ({s.get('count')} in {s.get('window_min')}m)")
+            for f in (corr.get("health_flaps") or [])[:3]:
+                L.append(f"    - health flap: {f.get('service')} ({f.get('toggle_count')} toggles in {f.get('window_min')}m)")
+            if dash.get("orphaned_containers"):
+                L.append(f"    - orphaned containers: {', '.join(dash.get('orphaned_containers') or [])}")
+            if dash.get("missing_resources"):
+                L.append(f"    - missing resources: **{len(dash.get('missing_resources') or [])}**")
+        else:
+            L.append(f"- Dockhand: unreachable ({dh.get('err') or 'no data'})")
+        # Netdata
+        nd = b.get("netdata") or {}
+        if nd.get("enabled") is False:
+            L.append("- Netdata: disabled")
+        elif nd.get("up"):
+            L.append(f"- Netdata active alarms: **{nd.get('alarms_count', 0)}**")
+            for a in (nd.get("alarms_active") or [])[:6]:
+                L.append(f"    - [{a.get('status')}] {a.get('name')} ({a.get('component')})")
+        else:
+            L.append(f"- Netdata: **unreachable** ({nd.get('err') or 'no response'})")
+        # Dozzle
+        dz = b.get("dozzle") or {}
+        if dz.get("enabled") is False:
+            L.append("- Dozzle: disabled")
+        elif dz.get("up"):
+            detail = " (auth-gated)" if dz.get("auth") else (
+                f" (v{dz.get('version')})" if dz.get("version") else "")
+            L.append(f"- Dozzle: **up**{detail}")
+        else:
+            L.append(f"- Dozzle: **down** ({dz.get('err') or 'no response'})")
+        L.append("")
+        blocks.append("\n".join(L))
+    if not blocks:
+        return ""
+    return "## Remote hosts\n\n" + "\n".join(blocks)
+
+
 def render_report(datestr, coll, qwen, ad, gpu_section=""):
     now = datetime.now().strftime("%Y-%m-%d %H:%M UTC")
     L = []
@@ -86,6 +181,12 @@ def render_report(datestr, coll, qwen, ad, gpu_section=""):
 
     if gpu_section and gpu_section.strip():
         L.append(gpu_section.strip())
+        L.append("")
+
+    # ---- Other docker hosts (the ollama box): containers, Dockhand, Netdata, Dozzle ----
+    remote_section = remote_hosts_section(coll)
+    if remote_section:
+        L.append(remote_section.strip())
         L.append("")
 
     # ---- Cluster Summary (federation) ----

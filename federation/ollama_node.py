@@ -90,6 +90,43 @@ def _maybe_float(value):
         return None
 
 
+def merge_remote(node_dict, remote):
+    """Fold the collector's `remote_hosts` block for this box into the federation node block.
+
+    The collector (every hourly cycle, over the same SSH alias) already reads the box's docker
+    containers, its Dockhand registry, its Netdata alarms and its Dozzle liveness; this poller
+    (every 2 h) only asks the ollama API and nvidia-smi. Folding the block in gives the cluster
+    snapshot the box's real container counts, Netdata alarm names (in `raw` so cross-node
+    correlation sees them) and Dozzle liveness without a second poll. Pure; never raises.
+    """
+    if not isinstance(node_dict, dict) or not isinstance(remote, dict):
+        return node_dict
+    if remote.get("enabled") is False:
+        return node_dict
+    docker = remote.get("docker") or {}
+    if docker:
+        node_dict["containers"] = {"running": int(docker.get("running") or 0),
+                                   "total": int(docker.get("containers_count") or 0)}
+        node_dict["restart_events"] = len(docker.get("restarting") or [])
+    net = remote.get("netdata") or {}
+    if isinstance(net, dict) and net.get("enabled") is not False:
+        alarms = [a for a in (net.get("alarms_active") or []) if isinstance(a, dict)]
+        node_dict["netdata"] = {"up": bool(net.get("up")),
+                                "alarms_count": int(net.get("alarms_count") or len(alarms))}
+        if alarms:
+            raw = node_dict.setdefault("raw", {}).setdefault("collector", {})
+            nd = raw.setdefault("netdata", {})
+            existing = list(nd.get("alarms_active") or [])
+            existing += [{"name": a.get("name")} for a in alarms if a.get("name")]
+            nd["alarms_active"] = existing
+            node_dict["anomalies"] = int(node_dict.get("anomalies") or 0) + len(alarms)
+            node_dict["alerts_count"] = int(node_dict.get("alerts_count") or 0) + len(alarms)
+    dz = remote.get("dozzle") or {}
+    if isinstance(dz, dict) and dz.get("enabled") is not False:
+        node_dict["dozzle"] = {"up": bool(dz.get("up"))}
+    return node_dict
+
+
 def evaluate(version, tags, ps, gpus, cfg, http_error=None, ssh_error=None):
     """Pure function: the four payloads in, the node block out. No I/O, so it is testable."""
     temp_max = _maybe_float(cfg.get("gpu_temp_max_c")) or DEFAULT_TEMP_MAX_C

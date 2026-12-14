@@ -239,9 +239,37 @@ when docker itself errors rather than marking every service missing. UI: app.js 
 Dockhand card per host (`renderDockhandPanel(dh, title)`) and one Container Health card per
 host (`renderContainers(dockerDoc, {title, groupBtns, manualStops, err})`) — only the
 DockerVM container card owns `#groupBtns` and the Manual Stop Protection header, and both
-Container Health cards stay LAST in `cards`. **The reasoner digest, actions and the Telegram
-relay do NOT read `remote_hosts` yet** — display only. Verified live 2026-12-14: 11 stacks /
-18 services / 18 containers, all matched, 0 orphans, 1 drift (strata exited) in ~1.7 s.
+Container Health cards stay LAST in `cards`. Verified live 2026-12-14: 11 stacks / 18 services / 18 containers, all matched, 0 orphans,
+1 drift (strata exited) in ~1.7 s.
+
+### Remote reporting (same day, 2026-12-14)
+
+The SAME ssh call also fetches the box's loopback **Netdata** (`http://127.0.0.1:19999`:
+`/api/v1/info`, `/api/v1/alarms?all`, one CPU chart) and **Dozzle** (`http://127.0.0.1:8082`;
+auth-gated → 401 is UP with `auth: true`), config `sources.remote_hosts.ollama.netdata` /
+`.dozzle`; `build_netdata_block` / `build_dozzle_block` reduce them to the local block shapes
+(alarms_skip applied here, not on the remote). Every reporting surface reads the remote block:
+- `scheduler/report.py::remote_hosts_section` → a `## Remote hosts` section in the daily report
+  (container table with state/CPU/RAM/restarts, Dockhand drift detail, Netdata alarms, Dozzle).
+- `reasoner/reasoner.py` digest: `_docker_digest` / `_dockhand_digest` factored out and reused
+  for `out["remote_hosts"]` (up/err, docker, dockhand, netdata, dozzle). `prompt.txt` says remote
+  hosts are informational — no action verb acts there; `filter_llm_notices` drops a
+  `docker_restart` whose target is a remote-ONLY container name (`remote_only_containers`;
+  names present on both hosts are excluded — that action would hit the local one).
+- `hermes_actions/actions.py`: `deterministic_rules` adds remote warnings (Netdata alarms,
+  dozzle down, restart-loop container, host unreachable) and NEVER a remediation rule;
+  `remote_host_actions` reuses `_dockhand_drift_notify(dh, engine, prefix="Ollama: ")`;
+  `actions_result["remote_hosts"]` carries notifications + per-host counts.
+- `federation`: `ollama_node.merge_remote(node_dict, remote)` folds containers (running/total),
+  Netdata alarms (into `raw.collector.netdata.alarms_active` + anomalies/alerts_count, so
+  cross-node correlation sees them) and `dozzle.up` into the node block;
+  `federation_collector._remote_host_block(node)` matches the collector's `remote_hosts` entry by
+  `remote_host:` config (added to the ollamabox node), then ssh_host, then node name.
+- UI cards were NOT changed by this pass; the dashboard shows the same two card pairs.
+Verified live 2026-12-14: report section rendered with all 18 containers, digest 3.7 KB with
+`remote_hosts`, reasoner via vLLM returned warnings naming Ollama (strata drift, dozzle/strata
+restart counts) and 0 actions, `notifications.jsonl` got `Ollama: Dockhand drift (1)`,
+cluster_snapshot `ollamabox` shows `containers 17/18`, netdata up, dozzle up.
 
 ## Pipeline & artifacts
 

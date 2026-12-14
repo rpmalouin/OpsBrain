@@ -8,7 +8,9 @@ a unified cluster** (federation) and streams everything to a real-time dashboard
 
 - **Poll:** Netdata, Dozzle, Dockpeek (Docker socket), `nvidia-smi`, `df`/`top`/`journalctl`,
   TrueNAS SCALE REST API, **Dockhand** (desired-state registry → drift vs actual), and the
-  Hatchdoor **vault-drift** report (notify-only)
+  Hatchdoor **vault-drift** report (notify-only). Other docker hosts are read too over SSH
+  (`sources.remote_hosts`): the ollama box's Docker and its own Dockhand feed the
+  **Dockhand (Ollama)** and **Container Health (Ollama)** panels
 - **Reason:** a local **thinking** model via Ollama (`http://localhost:11434/api/generate`)
   for node decisions; deterministic math for cluster reasoning. Which model is used, and
   whether `think` is sent, is decided per model from Ollama's `/api/tags` + `/api/show`
@@ -42,7 +44,7 @@ a unified cluster** (federation) and streams everything to a real-time dashboard
   ui/                 real-time panel grid (FastAPI + WebSocket, :9120)
   hermes_dash/        tabbed shell (FastAPI, loopback :9130): the grid as Home + one tab per machine
   deploy/             systemd units + installer
-  tests/              pytest suite (463 tests)
+  tests/              pytest suite (473 tests)
   docs/               per-feature implementation guides
   media/              fork-owned README screenshots (re-shot when the UI changes)
   Dockerfile, docker-compose.yml, README.md, IMPLEMENTATION.md, CHANGELOG.md, .gitignore
@@ -53,10 +55,13 @@ a unified cluster** (federation) and streams everything to a real-time dashboard
 **`opsbrain-ui` — the panel grid** (`http://<host>:9120/`, FastAPI + WebSocket). It streams
 `collector`, `reasoner`, `actions`, `gpu_baseline`, `manual_stops`, and the federation
 `cluster_snapshot`/`cluster_reasoner` logs over WebSockets and refreshes every 2 seconds.
-Panels: **System Overview, Cluster Overview, Node Comparison, TrueNAS, Dockhand, Container
-Health, GPU Drift (with a driver-reconcile strip), OpsBrain Decisions, Manual Stop
-Protection, Daily Report Preview**, plus confidence-recovery / GPU-drift-decay /
-restart-impact refinements. The **Node Comparison** table shows each node's host facts, the
+Panels: **System Overview, Cluster Overview, Node Comparison, TrueNAS, Dockhand (DockerVM),
+Dockhand (Ollama), Container Health (DockerVM), Container Health (Ollama), GPU Drift (with a
+driver-reconcile strip), OpsBrain Decisions, Manual Stop Protection, Daily Report Preview**,
+plus confidence-recovery / GPU-drift-decay / restart-impact refinements. Each enabled
+`sources.remote_hosts` entry adds its own Dockhand and Container Health card beside the local
+pair; the remote host's containers and Dockhand registry are read read-only over SSH and the
+same drift pipeline is run against its mirrored compose trees. The **Node Comparison** table shows each node's host facts, the
 macmon SoC row (CPU/GPU temperatures, power, per-tier CPU load, fans), **every** watched
 volume with its percentage, and the freshness of the producer snapshot the node is sourced
 from. **GPU Drift shows one block per card** — index, name, VRAM, power, temperature, that
@@ -83,11 +88,11 @@ output and a log tail. It is the drill-down; the grid stays the summary.
   is visible, and replaces a card in place only when its content hash changed, so scroll
   position, search text, the selected tab and an open drill-down all survive.
 
-<img width="2020" alt="The tabbed shell with four tabs — Home active, then dockerVM, Mac Studio and Ollama — showing the OpsBrain panel grid underneath: System Overview at 25% of 914G with 41/41 containers, Cluster Overview 98/100 with 3/3 nodes online, Node Comparison with dockerVM, the Mac Studio's macmon row, its six volumes and snapshot freshness, and the ollama box, then Dockhand, Manual Stop Protection, Confidence Trend and Confidence Recovery, Drift Decay Curve, Restart Impact, Daily Report Preview, OpsBrain Decisions and Container Health" src="media/tabs.png" />
+<img width="2020" alt="The tabbed shell with four tabs — Home active, then dockerVM, Mac Studio and Ollama — showing the OpsBrain panel grid underneath: System Overview at 30% of 914G with 39/39 containers, Cluster Overview 97/100 with 3/3 nodes online, Node Comparison with dockerVM, the Mac Studio's macmon row, its six volumes and snapshot freshness, and the ollama box, then Dockhand (DockerVM) at 0 drift and Dockhand (Ollama) at 1 drift with one stack drifting (strata), Manual Stop Protection, Confidence Trend and Confidence Recovery, Drift Decay Curve, Restart Impact, Daily Report Preview, OpsBrain Decisions, and the two Container Health tables (DockerVM and Ollama) below the fold" src="media/tabs.png" />
 
 The Home tab's source — the grid on its own, full length:
 
-<img width="2020" alt="The OpsBrain dashboard in its sepia palette: Cluster Overview at 97/100 with 3/3 nodes online, no anomalies and average confidence 0.92, Node Comparison listing dockerVM, the Mac Studio's macmon row (CPU and GPU temperatures, 0.2 + 0.0 W, one fan, six volumes, producer snapshot 6m old with a 0.6h Time Machine, mounts 4/4 with one internal, cron 0/29 failing) and the ollama box, then Dockhand, Manual Stop Protection, Confidence Trend and Confidence Recovery, Drift Decay Curve with its status legend, Restart Impact, the Daily Report Preview, OpsBrain Decisions and Container Health" src="media/dashboard.png" />
+<img width="2020" alt="The OpsBrain dashboard in its sepia palette: System Overview at 30% of 914G with 39/39 containers, Cluster Overview at 97/100 with 3/3 nodes online, no anomalies and average confidence 0.92, Node Comparison listing dockerVM, the Mac Studio's macmon row and the ollama box, then Dockhand (DockerVM) at 0 drift and Dockhand (Ollama) at 1 drift (one stack drifting: strata), Manual Stop Protection, Confidence Trend and Confidence Recovery, Drift Decay Curve with its status legend, Restart Impact, the Daily Report Preview, OpsBrain Decisions, and the last two panels as the per-host Container Health tables — DockerVM's 39 containers with group filters and the manual stop strip, and the ollama box's 18 containers" src="media/dashboard.png" />
 
 ## Quick start (recommended: on a Linux VM with Docker + NVIDIA GPU)
 
@@ -264,7 +269,7 @@ resolves no model gives rc=3; every backend failing after resolving one gives rc
 
 ## Tests
 
-`/usr/bin/python3 -m pytest` — **463 tests** across `tests/` (whitelist gate, deterministic rules,
+`/usr/bin/python3 -m pytest` — **473 tests** across `tests/` (whitelist gate, deterministic rules,
 output sanitization, GPU drift + GPU visibility + GPU driver reconcile, manual-stop invariant,
 TrueNAS parse, federation math & correlations, the Mac producer's snapshot digest and cron
 freshness rules, dashboard refinements, Dockhand desired-state ingest, vault-drift ingest, model

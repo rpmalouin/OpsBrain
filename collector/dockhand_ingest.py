@@ -65,6 +65,87 @@ def _close(con):
 
 # --------------------------------------------------------------------------- 1) DB pull
 
+# The six registry queries pull_dockhand_state runs. Kept in one dict because a SECOND host's
+# Dockhand (the ollama box) is read over SSH by collector/remote_hosts.py, which sends these same
+# statements to the remote python3 — one definition means the two readers cannot drift apart.
+DOCKHAND_SQL = {
+    "environments": "SELECT id, name, host, connection_type, socket_path"
+                    " FROM environments ORDER BY id",
+    "stack_sources": "SELECT stack_name, environment_id, source_type, compose_path, env_path,"
+                     " git_repository_id, git_stack_id FROM stack_sources ORDER BY id",
+    "container_events": "SELECT container_name, image, action, timestamp FROM container_events"
+                        " ORDER BY id DESC LIMIT ?",
+    "settings": "SELECT key, value FROM settings",
+    "git_repositories": "SELECT name, environment_id, sync_status, sync_error, last_commit"
+                        " FROM git_repositories ORDER BY id",
+    "git_stacks": "SELECT stack_name, environment_id, sync_status, sync_error, last_commit"
+                  " FROM git_stacks ORDER BY id",
+}
+
+DOCKHAND_REQUIRED_TABLES = {"environments", "stack_sources", "container_events", "settings"}
+
+
+def read_dockhand_rows(con, event_limit=400):
+    """Run DOCKHAND_SQL against an open connection -> (rows, errors).
+
+    ``rows`` maps each query key to a list of row dicts (container_events is newest-first here,
+    chronological only after assemble_dockhand_state). A failing section lands in ``errors`` as
+    "<key>: <msg>" and yields an empty list rather than aborting the whole pull.
+    """
+    rows, errors = {}, []
+    con.row_factory = sqlite3.Row
+    for key, sql in DOCKHAND_SQL.items():
+        try:
+            cur = con.execute(sql, (event_limit,)) if key == "container_events" else con.execute(sql)
+            rows[key] = [dict(r) for r in cur.fetchall()]
+        except Exception as e:
+            errors.append(f"{key}: {e}")
+            rows[key] = []
+    return rows, errors
+
+
+def assemble_dockhand_state(rows, compose_root="/appdata/A--docker_stacks", errors=None):
+    """Turn raw DOCKHAND_SQL rows into the docked document.
+
+    Pure transform shared by the local SQLite reader and the SSH reader for another host:
+    host-maps stack_sources paths, reverses container_events into chronological order, curates
+    settings, and builds git_sources. Per-section errors are carried through in ``error``.
+    """
+    rows = rows or {}
+    errs = list(errors or [])
+    out = {"enabled": True, "up": True, "error": None}
+    out["environments"] = list(rows.get("environments") or [])
+    # stack_sources (desired-state registry) with host-mapped compose/env paths
+    out["stack_sources"] = [{
+        "stack_name": r.get("stack_name"),
+        "environment_id": r.get("environment_id"),
+        "source_type": r.get("source_type"),
+        "compose_path": host_map_path(r.get("compose_path"), compose_root),
+        "env_path": host_map_path(r.get("env_path"), compose_root),
+        "git_repository_id": r.get("git_repository_id"),
+        "git_stack_id": r.get("git_stack_id"),
+    } for r in (rows.get("stack_sources") or [])]
+    # container_events: last N by id, returned in chronological order
+    out["container_events_recent"] = list(reversed(rows.get("container_events") or []))
+    # settings: curated subset (environment_public_ips + per-env update_check)
+    if any(str(e).startswith("settings:") for e in errs):
+        out["settings_summary"] = {}
+    else:
+        out["settings_summary"] = _settings_summary(rows.get("settings") or [])
+    # git_sources: repositories + git stacks
+    repos = rows.get("git_repositories") or []
+    stacks = rows.get("git_stacks") or []
+    git = [{"repo_or_stack": "repo", "name": r.get("name"), "env": r.get("environment_id"),
+            "sync_status": r.get("sync_status"), "sync_error": r.get("sync_error"),
+            "last_commit": r.get("last_commit")} for r in repos]
+    git += [{"repo_or_stack": "stack", "name": s.get("stack_name"), "env": s.get("environment_id"),
+             "sync_status": s.get("sync_status"), "sync_error": s.get("sync_error"),
+             "last_commit": s.get("last_commit")} for s in stacks]
+    out["git_sources"] = git
+    if errs:
+        out["error"] = "; ".join(errs)
+    return out
+
 
 def pull_dockhand_state(db_path, compose_root="/appdata/A--docker_stacks", event_limit=400):
     """Read Dockhand's SQLite desired-state registry read-only.
@@ -85,94 +166,21 @@ def pull_dockhand_state(db_path, compose_root="/appdata/A--docker_stacks", event
         out["err"] = f"open failed: {e}"
         return out
 
-    _required = {"environments", "stack_sources", "container_events", "settings"}
     try:
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     except Exception as e:
         out["err"] = f"query failed: {e}"
         _close(con)
         return out
-    missing = _required - tables
+    missing = DOCKHAND_REQUIRED_TABLES - tables
     if missing:
         out["err"] = "missing tables: " + ", ".join(sorted(missing))
         _close(con)
         return out
 
-    out["up"] = True
-    out["error"] = None
-    errors = []
-    con.row_factory = sqlite3.Row
-
-    # environments
-    try:
-        rows = con.execute(
-            "SELECT id, name, host, connection_type, socket_path FROM environments ORDER BY id"
-        ).fetchall()
-        out["environments"] = [dict(r) for r in rows]
-    except Exception as e:
-        errors.append(f"environments: {e}")
-        out["environments"] = []
-
-    # stack_sources (desired-state registry) with host-mapped compose/env paths
-    try:
-        rows = con.execute(
-            "SELECT stack_name, environment_id, source_type, compose_path, env_path,"
-            " git_repository_id, git_stack_id FROM stack_sources ORDER BY id"
-        ).fetchall()
-        out["stack_sources"] = [{
-            "stack_name": r["stack_name"],
-            "environment_id": r["environment_id"],
-            "source_type": r["source_type"],
-            "compose_path": host_map_path(r["compose_path"], compose_root),
-            "env_path": host_map_path(r["env_path"], compose_root),
-            "git_repository_id": r["git_repository_id"],
-            "git_stack_id": r["git_stack_id"],
-        } for r in rows]
-    except Exception as e:
-        errors.append(f"stack_sources: {e}")
-        out["stack_sources"] = []
-
-    # container_events: last N by id, returned in chronological order
-    try:
-        rows = con.execute(
-            "SELECT container_name, image, action, timestamp FROM container_events"
-            " ORDER BY id DESC LIMIT ?", (event_limit,)).fetchall()
-        out["container_events_recent"] = [dict(r) for r in reversed(rows)]
-    except Exception as e:
-        errors.append(f"container_events: {e}")
-        out["container_events_recent"] = []
-
-    # settings: curated subset (environment_public_ips + per-env update_check)
-    try:
-        rows = con.execute("SELECT key, value FROM settings").fetchall()
-        out["settings_summary"] = _settings_summary(rows)
-    except Exception as e:
-        errors.append(f"settings: {e}")
-        out["settings_summary"] = {}
-
-    # git_sources: repositories + git stacks
-    try:
-        repos = con.execute(
-            "SELECT name, environment_id, sync_status, sync_error, last_commit"
-            " FROM git_repositories ORDER BY id").fetchall()
-        stacks = con.execute(
-            "SELECT stack_name, environment_id, sync_status, sync_error, last_commit"
-            " FROM git_stacks ORDER BY id").fetchall()
-        git = [{"repo_or_stack": "repo", "name": r["name"], "env": r["environment_id"],
-                "sync_status": r["sync_status"], "sync_error": r["sync_error"],
-                "last_commit": r["last_commit"]} for r in repos]
-        git += [{"repo_or_stack": "stack", "name": s["stack_name"], "env": s["environment_id"],
-                 "sync_status": s["sync_status"], "sync_error": s["sync_error"],
-                 "last_commit": s["last_commit"]} for s in stacks]
-        out["git_sources"] = git
-    except Exception as e:
-        errors.append(f"git_sources: {e}")
-        out["git_sources"] = []
-
+    rows, errors = read_dockhand_rows(con, event_limit=event_limit)
     _close(con)
-    if errors:
-        out["error"] = "; ".join(errors)
-    return out
+    return assemble_dockhand_state(rows, compose_root=compose_root, errors=errors)
 
 
 def _parse_json(raw):
@@ -1236,21 +1244,16 @@ def update_dashboard_snapshot(docked, merged, classified, correlated, docker_doc
 # --------------------------------------------------------------------------- orchestration
 
 
-def collect_dockhand(cfg, docker_doc=None):
-    """Orchestrate the Dockhand ingest for one collector cycle.
+def ingest_dockhand(docked, docker_doc=None, sd=None, prev=None, now=None):
+    """Normalize → merge → classify → correlate → dashboard over an already-pulled docked doc.
 
-    Reads ``sources.dockhand`` config (db_path, compose_root, environment_id,
-    enabled, storm_min_events, storm_window_s, flap_min_transitions), pulls the
-    Dockhand DB, merges against the docker containers from the PRIOR
-    collector.json (empty when absent), classifies/correlates, and returns the
-    full multi-level doc (every intermediate stage is kept for the
-    dashboard/reasoner). Disabled -> ``{"enabled": false}``; DB down ->
-    the pull skeleton.
+    Split out of collect_dockhand so a SECOND host's Dockhand (read over SSH by
+    collector/remote_hosts.py) goes through the exact same pipeline with its own source config
+    ``sd`` (compose_root, environment_id, thresholds) and its own docker doc. ``prev`` is the
+    prior collector.json dict, used only for netdata/dozzle cross-correlation and as a fallback
+    docker doc when the current one is not supplied.
     """
-    sd = ((cfg.get("sources.dockhand", {}) or {}) if cfg is not None else {})
-    if not sd.get("enabled", True):
-        return {"enabled": False}
-    db_path = sd.get("db_path", "/appdata/dockhand/sqlite/db/dockhand.db")
+    sd = sd or {}
     compose_root = sd.get("compose_root", "/appdata/A--docker_stacks")
     environment_id = int(sd.get("environment_id", 1))
     storm_min = int(sd.get("storm_min_events", 3))
@@ -1260,12 +1263,11 @@ def collect_dockhand(cfg, docker_doc=None):
     # their tag is produced on this host. See merge_with_docker_actual.
     skip_local_image = bool(sd.get("image_drift_skip_local_builds", True))
 
-    docked = pull_dockhand_state(db_path, compose_root)
-    if not docked.get("up"):
-        return docked
+    if not isinstance(docked, dict) or not docked.get("up"):
+        return docked if isinstance(docked, dict) else {"enabled": True, "up": False, "err": "no docked doc"}
 
     desired = normalize(docked, environment_id=environment_id, compose_root=compose_root)
-    prev = read_json(Cfg.resolve("paths.collector_json"), {}) or {}
+    prev = prev if isinstance(prev, dict) else {}
     prev_docker = prev.get("docker") or {}
     # 2026-11-22 — the CURRENT cycle's docker section wins when it is passed in. Merging
     # against the PRIOR collector.json only worked while that file always existed: on a fresh
@@ -1283,10 +1285,12 @@ def collect_dockhand(cfg, docker_doc=None):
     classified = classify_drift(merged, effective_docker, {})
     correlated = correlate(docked.get("container_events_recent") or [], netdata, dozzle,
                            window_s=storm_window, storm_min=storm_min, flap_min=flap_min,
-                           now=datetime.now(timezone.utc))
+                           now=now or datetime.now(timezone.utc))
     ctx_nodes = create_context_nodes(merged, classified, correlated)
+    # Orphan detection must read the SAME docker doc the merge used: passing the prior
+    # collector's docker section listed a container started this cycle as an orphan.
     dash = update_dashboard_snapshot(docked, merged, classified, correlated,
-                                     docker_doc=prev_docker)
+                                     docker_doc=effective_docker)
 
     desired_doc = desired["desired_state"]
     return {
@@ -1304,3 +1308,26 @@ def collect_dockhand(cfg, docker_doc=None):
         "dashboard": dash,
         "error": docked.get("error"),
     }
+
+
+def collect_dockhand(cfg, docker_doc=None):
+    """Orchestrate the Dockhand ingest for one collector cycle.
+
+    Reads ``sources.dockhand`` config (db_path, compose_root, environment_id,
+    enabled, storm_min_events, storm_window_s, flap_min_transitions), pulls the
+    Dockhand DB, merges against the CURRENT cycle's docker containers (falling back to the prior
+    collector.json when none is passed), classifies/correlates, and returns the full multi-level
+    doc (every intermediate stage is kept for the dashboard/reasoner). Disabled ->
+    ``{"enabled": false}``; DB down -> the pull skeleton.
+    """
+    sd = ((cfg.get("sources.dockhand", {}) or {}) if cfg is not None else {})
+    if not sd.get("enabled", True):
+        return {"enabled": False}
+    db_path = sd.get("db_path", "/appdata/dockhand/sqlite/db/dockhand.db")
+    compose_root = sd.get("compose_root", "/appdata/A--docker_stacks")
+
+    docked = pull_dockhand_state(db_path, compose_root)
+    if not docked.get("up"):
+        return docked
+    prev = read_json(Cfg.resolve("paths.collector_json"), {}) or {}
+    return ingest_dockhand(docked, docker_doc=docker_doc, sd=sd, prev=prev)

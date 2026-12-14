@@ -127,6 +127,33 @@ sources:
     storm_window_s: 1800
     flap_min_transitions: 2                            # healthy<->unhealthy toggles -> health flap
     image_drift_skip_local_builds: true                # services with `build:` are built HERE: a rebuilt tag (docker reports the bare image id) is churn, not drift
+  remote_hosts:
+    # Other docker hosts rendered on this dashboard beside the local cards: each gets a
+    # "Dockhand (<label>)" and a "Container Health (<label>)" card. Read-only over SSH using the
+    # same alias federation/ollama_node.py already uses (key-based, passwordless sudo): docker
+    # ps/stats/inspect, Dockhand's SQLite (mode=ro), and a tar of the compose trees unpacked
+    # under state/remote-<key>/rootfs so the dockhand ingest parses the REMOTE desired state with
+    # the same code path. The ollama box (10.1.10.30) runs its own Dockhand (:3000) over 17
+    # containers in ~10 stacks.
+    ollama:
+      enabled: true
+      label: Ollama
+      ssh_host: ollama                                 # ~/.ssh/config alias -> ron@10.1.10.30
+      ssh_timeout_s: 60
+      dockhand:
+        enabled: true
+        db_path: /appdata/dockhand/sqlite/db/dockhand.db   # path ON THE REMOTE HOST
+        stacks_dir: A--docker_stacks                        # remote /appdata/<stacks_dir> -> compose root
+        # Dockhand there records some stacks with the remote host's own absolute path
+        # (/appdata/dockhand/compose.yml); mirror them alongside the stacks tree.
+        extra_compose:
+          - dockhand/compose.yml
+        compose_root: /appdata/A--docker_stacks          # REMOTE absolute compose root
+        environment_id: 1                                # 1 = the box's own local environment ("Ollama")
+        storm_min_events: 3
+        storm_window_s: 1800
+        flap_min_transitions: 2
+        image_drift_skip_local_builds: true
   vault_drift:
     enabled: true
     report_path: /appdata/OpsBrain/logs/vault_drift_report.json  # produced by the Hermes vault-drift cron

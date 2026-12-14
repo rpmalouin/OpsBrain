@@ -28,8 +28,11 @@ list of log files streamed on change).
    worst watched disk) for nodes that report a `host` block instead of containers.
 4. **TrueNAS** — pool status + health, system version/model/RAM/uptime, disk count,
    active alerts.
-5. **Container Health** — running/exited, per-container CPU/RAM, restart-loop badge,
-   restart count.
+5. **Container Health** — one card per docker host: *(DockerVM)* from `collector.docker` and
+   one per enabled `collector.remote_hosts` entry, e.g. *(Ollama)*. Running/exited,
+   per-container CPU/RAM, restart-loop badge, restart count. Only the DockerVM card carries the
+   group filter buttons and the Manual Stop Protection header (that registry is this host's);
+   an unreachable remote host renders `unreachable: <reason>` instead of an empty table.
 6. **GPU Drift** — one block per card (name + index, VRAM used/total + %, power draw, temperature,
    that card's own `per_gpu` baseline and stuck-PID/cycle count), the drift flags, plus a
    driver-reconcile strip: red when the loaded nvidia module does not match the one on disk (naming
@@ -40,11 +43,17 @@ list of log files streamed on change).
 7. **OpsBrain Decisions** — Qwen warnings/actions, confidence, **dry-run / live** badge.
 8. **Manual Stop Protection** — protected (manually stopped) containers; red
    "MANUALLY STOPPED" tag on rows.
-9. **Dockhand** — desired-state drift: drift count (colour-coded), attention level,
-   one-line summary, and counts/listings for stacks drifting, restart storms, health
-   flaps, orphaned containers, and missing resources. Status reflects `dockhand.up` /
-   `enabled`, so a down DB is visible immediately. (Source: the `dockhand` key in
-   `logs/collector.json`.)
+9. **Dockhand (DockerVM) / Dockhand (Ollama)** — desired-state drift per docker host: drift
+   count (colour-coded), attention level, one-line summary, and counts/listings for stacks
+   drifting, restart storms, health flaps, orphaned containers, and missing resources. Status
+   reflects `dockhand.up` / `enabled`, so a down DB is visible immediately. *(DockerVM)* reads
+   the local `dockhand` key in `logs/collector.json`; *(Ollama)* reads
+   `collector.remote_hosts.ollama.dockhand`, which `collector/remote_hosts.py` builds over SSH
+   against the ollama box's own Dockhand (its SQLite via the same `DOCKHAND_SQL` statements,
+   its compose trees mirrored under `state/remote-ollama/`), then runs the same
+   normalize → merge → classify → correlate pipeline. Additional `sources.remote_hosts.<key>`
+   entries each add their own pair of cards. The reasoner digest does NOT yet include the
+   remote hosts — monitoring and Telegram alerting still cover DockerVM only.
 10. **Daily Report Preview** — last-24h summary, anomaly/remediation/drift-event counts,
     link to the full report at `/report`. The report page carries its own way back: a red
     X pinned top-left (and Escape) with a relative `./` href, which resolves to `/` at

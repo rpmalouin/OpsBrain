@@ -8,6 +8,22 @@ milestone).
 ## [Unreleased]
 
 ### Added
+- **Per-host Dockhand and Container Health cards, starting with the ollama box (2026-12-14).**
+  The main grid now shows **Dockhand (DockerVM)** beside **Dockhand (Ollama)**, and the last two
+  panels are **Container Health (DockerVM)** and **Container Health (Ollama)**.
+  `collector/remote_hosts.py` reads each enabled `sources.remote_hosts.<key>` host in ONE SSH
+  call per cycle (the same `ollama` alias the federation node uses): `docker ps/stats/inspect`,
+  the six Dockhand `DOCKHAND_SQL` SELECTs against that box's SQLite (`mode=ro`) — one shared
+  definition with the local reader — and a tar of its compose trees, unpacked to
+  `state/remote-<key>/appdata` so `ingest_dockhand()` (extracted from `collect_dockhand`) runs
+  the same normalize → merge → classify → correlate → dashboard pipeline per host. Remote
+  absolute compose paths are remapped onto the mirror after the `/app/data/stacks/` mapping, so
+  the remote desired state is never read from this host's own `/appdata`. Failure is contained:
+  an unreachable box or a failed section becomes `{"up": false, "err": ...}` in the block and
+  its cards say so; the local cycle is unaffected. `app.js` takes the host title as an argument
+  on both renderers, and only the DockerVM container card owns the group buttons and the manual
+  stop strip. Display only: the reasoner digest, actions and Telegram relay still read the
+  dockerVM's `dockhand` only. +10 tests (`tests/test_remote_hosts.py`), 463 → 473 passing.
 - **A second, loopback-only page for the Hermes cron fleet (`hermes_dash/`, port 9130).** Three
   tabs: the existing dashboard as Home (same-origin `/fleet` proxy since 2026-11-25, see *Changed*),
   `dockerVM — Hermes` and `Mac Studio — Hermes`.

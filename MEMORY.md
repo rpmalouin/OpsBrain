@@ -209,8 +209,39 @@ Gotchas paid for on the first build:
   disabled — see the Federation section for why the old `:8099` endpoints were wrong).
 - **Dashboard:** `opsbrain-ui` service on `:9120`, published as https://opsbrain.home
   via Caddy. Panels now include System, Cluster Overview, Node Comparison, TrueNAS,
-  **Dockhand**, GPU Drift, OpsBrain Decisions, Container Health, Manual Stop Protection,
+  **Dockhand (DockerVM)** + **Dockhand (Ollama)**, GPU Drift, OpsBrain Decisions,
+  **Container Health (DockerVM)** + **Container Health (Ollama)**, Manual Stop Protection,
   plus the recovery/decay/impact refinements.
+
+## Remote docker hosts (2026-12-14)
+
+`collector/remote_hosts.py` adds other docker hosts to the dashboard. Config lives under
+`sources.remote_hosts.<key>` (currently `ollama`: ssh_host `ollama`, label `Ollama`); the
+collector writes `collector.json["remote_hosts"][<key>]` = `{enabled, up, label, docker,
+dockhand}`. ONE ssh call per cycle pipes a python3 script to `sudo -n python3 -` on that box:
+`docker ps -a --format '{{json .}}'` + `docker stats --no-stream` + batched `docker inspect`,
+the six DOCKHAND_SQL SELECTs against its Dockhand SQLite (`mode=ro`, same statements as the
+local reader — `DOCKHAND_SQL` in dockhand_ingest.py is the single definition), and a
+base64 gzipped tar of `/appdata/A--docker_stacks` + `/appdata/dockhand/compose.yml`.
+The tar is unpacked to `state/remote-<key>/appdata` each cycle (gitignored; contains the
+remote .env files, dir chmod 700) and local compose roots are remapped onto it: the
+`/app/data/stacks/` prefix via `host_map_path` (compose_root = the mirror), any remote
+ABSOLUTE path starting `<remote_root>/` (default /appdata, derived from compose_root's parent)
+via `rewrite_remote_paths`. Do not let an absolute remote path resolve on THIS host —
+`/appdata/A--docker_stacks` exists here too and would parse dockerVM's stacks as the ollama
+box's desired state. Then `ingest_dockhand()` (the split-out pipeline from collect_dockhand)
+runs normalize → merge → classify → correlate → dashboard with the remote's own docker doc.
+Traps: order the rewrite AFTER assemble and skip paths already under the mirror (an
+unconditional `/` → mirror prefix double-wraps them and every compose parse fails silently,
+services 0, all containers read as orphans). The remote host has no manual-stop registry and
+no netdata/dozzle cross-correlation here (`prev={}`); `build_remote_block` returns no drift
+when docker itself errors rather than marking every service missing. UI: app.js renders one
+Dockhand card per host (`renderDockhandPanel(dh, title)`) and one Container Health card per
+host (`renderContainers(dockerDoc, {title, groupBtns, manualStops, err})`) — only the
+DockerVM container card owns `#groupBtns` and the Manual Stop Protection header, and both
+Container Health cards stay LAST in `cards`. **The reasoner digest, actions and the Telegram
+relay do NOT read `remote_hosts` yet** — display only. Verified live 2026-12-14: 11 stacks /
+18 services / 18 containers, all matched, 0 orphans, 1 drift (strata exited) in ~1.7 s.
 
 ## Pipeline & artifacts
 

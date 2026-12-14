@@ -26,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "common"))
 from manual_stops import ManualStops, classify_manual_stop, _norm_name  # noqa: E402
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "collector"))
 from dockhand_ingest import collect_dockhand  # noqa: E402
+from remote_hosts import collect_remote_hosts  # noqa: E402
 from vault_drift_ingest import collect_vault_drift  # noqa: E402
 from gpu_reconcile_ingest import collect_gpu_reconcile  # noqa: E402
 
@@ -868,6 +869,10 @@ def collect_all(cfg):
     # against the previous collector.json, which reads every stack as "missing container"
     # on a fresh start.
     doc["dockhand"] = collect_dockhand(cfg, doc.get("docker"))
+    # Other docker hosts (the ollama box has its own Docker + Dockhand). Collected AFTER the
+    # local sections so a slow or dead remote cannot delay them, and never raises: an
+    # unreachable host is a block that says so.
+    doc["remote_hosts"] = collect_remote_hosts(cfg)
     doc["vault_drift"] = collect_vault_drift(cfg)
     doc["gpu_reconcile"] = collect_gpu_reconcile(cfg)
     doc["sources_healthy"] = sum(1 for k in ("netdata", "dozzle", "dockpeek", "docker", "gpu", "vm", "truenas")

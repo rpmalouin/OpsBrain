@@ -345,10 +345,17 @@ function renderTruenas(col) {
   return panel("TrueNAS", `<div class="space-y-1">${r}</div>`);
 }
 
-function renderDockhandPanel(col) {
-  const dh = col?.dockhand || {};
-  if (!dh.enabled) return panel("Dockhand", `<div class=\"text-slate-500 text-sm\">Dockhand ingestion disabled.</div>`);
-  if (!dh.up) return panel("Dockhand", `<div class=\"text-slate-500 text-sm\">Dockhand DB unreachable (docker hand desired-state source down).</div>`);
+// One Dockhand card per host: the dockerVM's local ingest and each remote host's block
+// (collector.remote_hosts[<key>].dockhand — see collector/remote_hosts.py). `title` names the
+// host so two "Dockhand" cards cannot be told apart only by scroll position.
+function renderDockhandPanel(dh, title) {
+  title = title || "Dockhand";
+  dh = dh || {};
+  if (!dh.enabled) return panel(title, `<div class=\"text-slate-500 text-sm\">Dockhand ingestion disabled.</div>`);
+  if (!dh.up) {
+    const why = dh.err ? ` (${dh.err})` : " (docker hand desired-state source down)";
+    return panel(title, `<div class=\"text-slate-500 text-sm\">Dockhand DB unreachable${escapeHtml(why)}.</div>`);
+  }
   const cl = dh.classify || {};
   const corr = dh.correlate || {};
   const dash = dh.dashboard || {};
@@ -410,7 +417,7 @@ function renderDockhandPanel(col) {
       b += `</ul>`;
     }
   }
-  return panel("Dockhand", `<div class=\"space-y-1\">${b}</div>`);
+  return panel(title, `<div class=\"space-y-1\">${b}</div>`);
 }
 
 function ageDays(seconds) {
@@ -512,8 +519,16 @@ function renderDriftTimeline(col) {
   return panel("GPU Drift Timeline", b);
 }
 
-function renderContainers(col) {
-  const d = col?.docker || {};
+// One Container Health card per host. `opts`: title, groupBtns (only the dockerVM card owns the
+// filter-button host element — two ids would collide), manualStops (the manual-stop registry is
+// this host's, so the other host's card must not claim it), err (host unreachable text).
+function renderContainers(dockerDoc, opts) {
+  opts = opts || {};
+  const title = opts.title || "Container Health";
+  if (opts.err && !dockerDoc) {
+    return panel(title, `<div class=\"text-red-300 text-sm\">unreachable: ${escapeHtml(opts.err)}</div>`);
+  }
+  const d = dockerDoc || {};
   const containers = d.containers || [];
   const restarting = d.restarting || [];
   const capStr = restarting.length
@@ -527,10 +542,10 @@ function renderContainers(col) {
   const msStops = ms.stops || {};
   const protectedCount = Object.keys(msStops).length;
 
-  let b = `<div id="groupBtns" class="mb-2"></div>`;
+  let b = opts.groupBtns ? `<div id="groupBtns" class="mb-2"></div>` : "";
   b += `<div class="mb-2 text-xs text-slate-400">Restart loop: ${capStr}</div>`;
   // Manual Stop Protection header
-  b += `<div class="mb-2 text-xs flex flex-wrap gap-2 items-center">` +
+  if (opts.manualStops) b += `<div class="mb-2 text-xs flex flex-wrap gap-2 items-center">` +
     `<span>Manual Stop Protection: <b class="${protectedCount ? 'text-red-400' : 'text-green-400'}">${protectedCount ? 'ENABLED (' + protectedCount + ' protected)' : 'enabled · 0 protected'}</b></span>` +
     `</div>`;
   if (!filtered.length) b += `<div class="text-slate-500 text-sm">no containers in this group</div>`;
@@ -551,7 +566,7 @@ function renderContainers(col) {
     b += `<div class="tbl-scroll"><table><thead><tr class="text-slate-400 text-xs"><th>Container</th>` +
       `<th>State</th><th>CPU</th><th>RAM</th><th>Restarts</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   }
-  return panel("Container Health", b);
+  return panel(title, b);
 }
 
 // ------------------------------------------------- Manual Stop Protection
@@ -717,12 +732,21 @@ function render() {
   const collector = state.collector || {};
   const reasoner = state.reasoner || {};
   const actions = state.actions || {};
+  // Other docker hosts (collector.remote_hosts: the ollama box has its own Docker + Dockhand).
+  // Each enabled host gets a Dockhand card beside the local one and a Container Health card
+  // beside the local table; a disabled host renders nothing.
+  const remotes = Object.entries(collector?.remote_hosts || {})
+    .filter(([, r]) => r && r.enabled !== false);
+  const remoteLabel = (key, r) => (r && r.label) || key;
   const cards = [
     renderSystem(collector),
     renderClusterOverview(),
     renderNodeComparison(),
     renderTruenas(collector),
-    renderDockhandPanel(collector),
+    renderDockhandPanel(collector?.dockhand, "Dockhand (DockerVM)"),
+    ...remotes.map(([key, r]) => renderDockhandPanel(
+      r?.dockhand || { enabled: true, up: false, err: r?.err || "no data" },
+      `Dockhand (${remoteLabel(key, r)})`)),
     renderManualStopPanel(),
     renderGpuPanel(collector),
     renderDriftTimeline(collector),
@@ -734,7 +758,9 @@ function render() {
     renderDecisions(reasoner, actions),
     // Container Health is by far the tallest card (a row per container). Last, so it cannot stretch
     // the short cards beside it into empty boxes — the grid sizes rows to their tallest member.
-    renderContainers(collector),
+    renderContainers(collector?.docker, { title: "Container Health (DockerVM)", groupBtns: true, manualStops: true }),
+    ...remotes.map(([key, r]) => renderContainers(
+      r?.docker, { title: `Container Health (${remoteLabel(key, r)})`, err: r?.err })),
   ];
   grid.innerHTML = cards.join("");
   renderGroupButtons($("groupBtns"), groups, (sel) => { activeGroup = sel; render(); }, state.collector?.docker?.containers || []);

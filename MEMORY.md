@@ -240,7 +240,10 @@ Dockhand card per host (`renderDockhandPanel(dh, title)`) and one Container Heal
 host (`renderContainers(dockerDoc, {title, groupBtns, manualStops, err})`) — only the
 DockerVM container card owns `#groupBtns` and the Manual Stop Protection header, and both
 Container Health cards stay LAST in `cards`. Verified live 2026-12-14: 11 stacks / 18 services / 18 containers, all matched, 0 orphans,
-1 drift (strata exited) in ~1.7 s.
+1 drift (strata exited) in ~1.7 s. **Strata was retired the same day (Ron, option 1)**: container
+removed with `docker compose down`, stack deleted from that box's Dockhand by NAME
+(`DELETE /api/stacks/strata?env=1`) — 10 stacks / 17 containers / **0 drift**, compose dir archived
+to dockerVM `/root/backups/ollama-strata-retired-20261214/`, `/appdata/strata-data` LV untouched.
 
 ### Remote reporting (same day, 2026-12-14)
 
@@ -269,7 +272,9 @@ auth-gated → 401 is UP with `auth: true`), config `sources.remote_hosts.ollama
 Verified live 2026-12-14: report section rendered with all 18 containers, digest 3.7 KB with
 `remote_hosts`, reasoner via vLLM returned warnings naming Ollama (strata drift, dozzle/strata
 restart counts) and 0 actions, `notifications.jsonl` got `Ollama: Dockhand drift (1)`,
-cluster_snapshot `ollamabox` shows `containers 17/18`, netdata up, dozzle up.
+cluster_snapshot `ollamabox` shows `containers 17/18`, netdata up, dozzle up. After strata's
+retirement the same checks read 17/17 containers, 0 drift, no rule warnings, no remote
+notifications, federation `ollamabox` `containers 17/17`.
 
 ## Pipeline & artifacts
 

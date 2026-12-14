@@ -957,6 +957,17 @@ class TestSourceCollectors:
         out = C.collect_dozzle(base_config)
         assert out["up"] is True and out["version"] == "v7" and out["auth"] is True
 
+    def test_dozzle_auth_gated_401_is_up(self, base_config, monkeypatch):
+        # dozzle with its own login answers 401 on /api/version (and 404s /api/config);
+        # that is a live server, not a down service.
+        def fake_get(url, timeout=10, max_bytes=200000):
+            if url.endswith("/api/config"):
+                return {"ok": False, "err": "HTTP 404", "code": 404}
+            return {"ok": False, "err": "HTTP 401", "code": 401}
+        monkeypatch.setattr(C, "http_get", fake_get)
+        out = C.collect_dozzle(base_config)
+        assert out["up"] is True and out["auth"] is True
+
     def test_dozzle_down_when_both_routes_fail(self, base_config, monkeypatch):
         monkeypatch.setattr(C, "http_get", lambda *a, **k: {"ok": False, "err": "conn refused"})
         out = C.collect_dozzle(base_config)

@@ -300,6 +300,12 @@ def collect_dozzle(cfg):
         m = re.search(r"[vV]?([0-9][0-9.]*)", str(r2.get("text") or ""))
         return {"enabled": True, "up": True, "image": "dozzle",
                 "version": m.group(1) if m else None, "auth": False}
+    if r2.get("code") in (401, 403):
+        # 2026-12-13: dozzle's own login (DOZZLE_AUTH_PROVIDER=simple) gates every /api/*
+        # route, so /api/version answers 401 on a healthy instance. A 401 IS an answer from
+        # the HTTP server — treating it as down paged every cycle against a live Dozzle.
+        return {"enabled": True, "up": True, "image": "dozzle",
+                "version": None, "auth": True, "note": "auth-gated (HTTP 401 on /api/version)"}
     err = r2.get("err") or r.get("err")
     return {"enabled": True, "up": False, "err": err}
 

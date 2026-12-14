@@ -365,6 +365,10 @@ keep running — and the dashboard ticker surfaces it as a *warn*.
   `/appdata/A--docker_stacks/PORTS.md`.
 - **dozzle v10 removed `/api/config`** (404). `collect_dozzle` tries `/api/config` first
   (legacy), then falls back to `/api/version`, which answers `<pre>v10.7.4</pre>`.
+- **dozzle's own login (since 2026-12-13) gates `/api/version` with HTTP 401.** That is a live
+  server, not a down service: `collect_dozzle` treats 401/403 as `up: true, auth: true` (fixed
+  2026-12-14; the probe previously read 401 as down and paged a Dozzle-down warning each cycle).
+  Only connection errors/5xx mean down. Version is unknown behind the gate (`version: null`).
 - **`last30days-runner`** is the real container (user's "last30days").
 - **`Firefox`** is capitalised in Docker; the allow-list gate is **case-insensitive**.
 - Netdata `/api/v1/alarms?all` is huge — fetch with `max_bytes=3_000_000` and filter to

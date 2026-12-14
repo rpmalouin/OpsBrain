@@ -168,6 +168,12 @@ milestone).
   named `netdata` can never hold macmon data.
 
 ### Fixed
+- **A healthy auth-gated Dozzle read as "service down" every cycle.** Since 2026-12-13 Dozzle runs
+  its own login (`DOZZLE_AUTH_PROVIDER=simple`, `users.yml`), so every `/api/*` route answers 401:
+  `collect_dozzle` saw `HTTP 401` on `/api/version` (after `/api/config` 404s) and returned
+  `up: false`, which the reasoner turned into a Dozzle-down warning and notify. A 401/403 is an
+  answer from the HTTP server, so the probe now reports `up: true, auth: true` (with a note) for
+  those codes; connection errors and 5xx still mean down.
 - **An incident that outlives its job is a record, not an alarm — and no longer a dead link.** Hermes
   resolves a cron incident in the RUN path (`close_incidents_for_recovered_job`), and
   `cron.jobs.remove_job()` clears the output folder and the notepad but never the `cron_incidents`

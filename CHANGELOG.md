@@ -168,6 +168,12 @@ milestone).
   named `netdata` can never hold macmon data.
 
 ### Fixed
+- **The daily report had no way back to the dashboard.** `/report` is opened from the Daily Report
+  Preview card, and inside the Hermes jobs Home iframe (proxied at `/fleet/report`) it replaced the
+  dashboard with raw plain-text markdown and no control to clear it. `/report` is now a sepia HTML
+  page (markdown in a `<pre>`) with a **red X pinned top-left** plus Escape, its href relative (`./`)
+  so it resolves to `/` directly and to `/fleet/` through the proxy; and clicking the Hermes jobs
+  **Home** tab now reloads the embedded iframe to `/fleet/` so the same report clears there too.
 - **A healthy auth-gated Dozzle read as "service down" every cycle.** Since 2026-12-13 Dozzle runs
   its own login (`DOZZLE_AUTH_PROVIDER=simple`, `users.yml`), so every `/api/*` route answers 401:
   `collect_dozzle` saw `HTTP 401` on `/api/version` (after `/api/config` 404s) and returned

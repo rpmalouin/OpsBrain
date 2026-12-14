@@ -287,6 +287,12 @@
     if (!frame.src || frame.src === "about:blank") frame.src = OPSBRAIN_URL;
   }
 
+  function resetHomeFrame() {
+    if (STATIC) return;
+    var frame = document.getElementById("opsbrainFrame");
+    if (frame) frame.src = OPSBRAIN_URL;
+  }
+
   // ---------------------------------------------------------------- card plumbing
   function cardShell(container, id, opts) {
     var el = container.querySelector('section[data-card="' + id + '"]');
@@ -1069,6 +1075,10 @@
     var tab = ev.target.closest ? ev.target.closest(".tab") : null;
     if (tab) {
       var name = tab.getAttribute("data-tab");
+      // Clicking Home again clears whatever the embedded OpsBrain page navigated to: the
+      // daily report replaces the dashboard inside the iframe, and before this the only
+      // way back was the browser's back button.
+      if (name === "home") resetHomeFrame();
       setHash(name);
       onRoute();
       return;

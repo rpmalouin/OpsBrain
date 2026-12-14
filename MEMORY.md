@@ -431,7 +431,10 @@ Streams `logs/{collector,reasoner_result,actions_result,gpu_baseline,manual_stop
 cluster_snapshot,cluster_reasoner_result}.json` every 2s on change,
 merged into one doc `{_meta, sources:{...}, collector, reasoner, actions, gpu_baseline,
 manual_stops, cluster_snapshot, cluster_reasoner}`.
-- `ui/server.py`: FastAPI app; `GET /` (Jinja2 dashboard.html), `GET /report` (latest md),
+- `ui/server.py`: FastAPI app; `GET /` (Jinja2 dashboard.html), `GET /report` (latest md as a
+  sepia HTML page in a `<pre>`, with a red X pinned top-left plus Escape whose relative `./` href
+  returns to `/` directly and to `/fleet/` under the Hermes jobs proxy; the Hermes jobs Home tab
+  also reloads the iframe to `/fleet/`),
   `WS /stream` (push on change + initial snapshot + ping re-push); mtime+size watcher in
   lifespan task. NOTE: `TemplateResponse(request, name)` — newer Starlette arg order.
   Deps: `fastapi`, `uvicorn`, `websockets`, `jinja2`, `pyyaml` (installed globally).

@@ -649,7 +649,54 @@ async def report_md(request: Request):
     files = sorted(REPO.glob("reports/*.md"), key=lambda p: p.stat().st_mtime, reverse=True)
     if not files:
         return HTMLResponse("no report yet", status_code=404)
-    return HTMLResponse(files[0].read_text(), media_type="text/plain")
+    return HTMLResponse(_report_html(files[0].name, files[0].read_text()))
+
+
+def _report_html(name, text):
+    """The daily report as a readable page with a way OUT.
+
+    `/report` used to return the raw markdown as text/plain — inside the Hermes jobs Home
+    iframe (proxied at /fleet/report) it replaced the dashboard with no control to clear it.
+    The close control is a red X pinned top-left plus Escape; its href is RELATIVE (`./`) so
+    it resolves to `/` directly and to `/fleet/` under the proxy rewrite.
+    """
+    import html as _html
+    date = name.rsplit(".", 1)[0]
+    body = _html.escape(text)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="color-scheme" content="light">
+<title>OpsBrain report — {_html.escape(date)}</title>
+<style>
+  body {{ margin:0; background:#f4ecd8; color:#2f2a22; font-family:ui-sans-serif,system-ui,sans-serif; }}
+  main {{ max-width:1100px; margin:0 auto; padding:1rem 1.25rem 3rem 3.75rem; }}
+  h1 {{ font-size:1.1rem; font-weight:700; margin:0 0 0.75rem; }}
+  pre {{ background:#fbf6e9; border:1px solid #d8c9a8; border-radius:0.75rem; padding:1rem;
+        white-space:pre-wrap; overflow-wrap:anywhere; font-family:ui-monospace,monospace;
+        font-size:0.8rem; line-height:1.4; margin:0; }}
+  #report-close {{ position:fixed; top:0.75rem; left:0.75rem; width:2.1rem; height:2.1rem;
+        display:flex; align-items:center; justify-content:center; border-radius:9999px;
+        background:#a12d20; color:#fff; text-decoration:none; font-size:1.4rem; font-weight:700;
+        line-height:1; box-shadow:0 1px 4px rgba(0,0,0,.25); z-index:100; }}
+  #report-close:hover, #report-close:focus-visible {{ background:#7d1f16; outline:2px solid #2f2a22; outline-offset:2px; }}
+</style>
+</head>
+<body>
+<a id="report-close" href="./" title="Close report (Esc)" aria-label="Close report and return to the dashboard">&times;</a>
+<main>
+  <h1>OpsBrain daily report — {_html.escape(date)}</h1>
+  <pre>{body}</pre>
+</main>
+<script>
+document.addEventListener("keydown", function (ev) {{
+  if (ev.key === "Escape") location.href = "./";
+}});
+</script>
+</body>
+</html>"""
 
 
 @app.get("/api/status")

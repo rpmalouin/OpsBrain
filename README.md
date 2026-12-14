@@ -42,7 +42,7 @@ a unified cluster** (federation) and streams everything to a real-time dashboard
   ui/                 real-time panel grid (FastAPI + WebSocket, :9120)
   hermes_dash/        tabbed shell (FastAPI, loopback :9130): the grid as Home + one tab per machine
   deploy/             systemd units + installer
-  tests/              pytest suite (446 tests)
+  tests/              pytest suite (463 tests)
   docs/               per-feature implementation guides
   media/              fork-owned README screenshots (re-shot when the UI changes)
   Dockerfile, docker-compose.yml, README.md, IMPLEMENTATION.md, CHANGELOG.md, .gitignore
@@ -264,7 +264,7 @@ resolves no model gives rc=3; every backend failing after resolving one gives rc
 
 ## Tests
 
-`/usr/bin/python3 -m pytest` — **446 tests** across `tests/` (whitelist gate, deterministic rules,
+`/usr/bin/python3 -m pytest` — **463 tests** across `tests/` (whitelist gate, deterministic rules,
 output sanitization, GPU drift + GPU visibility + GPU driver reconcile, manual-stop invariant,
 TrueNAS parse, federation math & correlations, the Mac producer's snapshot digest and cron
 freshness rules, dashboard refinements, Dockhand desired-state ingest, vault-drift ingest, model

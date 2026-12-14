@@ -260,3 +260,21 @@ def test_restart_impact_payload_shape():
     assert isinstance(payload[0]["samples"], list)
     assert "conf_before" in payload[0]["samples"][0]
     assert "conf_1" in payload[0]["samples"][0]
+
+
+# ------------------------------------------------- daily report page has a way out
+def test_report_page_has_a_close_control():
+    """The report replaces the dashboard inside the Hermes jobs Home iframe, so it needs its
+    own close control: a red X pinned top-left plus Escape, with a RELATIVE href so it resolves
+    to `/` directly and to `/fleet/` under the proxy (hermes_dash rewrites only quoted /static,
+    /api and href="/report" forms — a root-absolute href="/" would escape to the wrong page)."""
+    html = S._report_html("2026-12-14.md", "# Daily\n<b>raw</b> & more")
+    assert 'id="report-close"' in html
+    assert 'href="./"' in html and 'href="/"' not in html
+    assert "background:#a12d20" in html              # the red dot
+    assert "&times;" in html
+    assert "Escape" in html and 'location.href = "./"' in html
+    # the markdown body is escaped, not injected
+    assert "&lt;b&gt;raw&lt;/b&gt; &amp; more" in html and "<b>raw</b>" not in html
+    # nothing the /fleet proxy would mangle: no quoted root-absolute asset or api paths
+    assert '"/static/' not in html and '"/api/' not in html and 'href="/report"' not in html

@@ -46,7 +46,10 @@ list of log files streamed on change).
    `enabled`, so a down DB is visible immediately. (Source: the `dockhand` key in
    `logs/collector.json`.)
 10. **Daily Report Preview** — last-24h summary, anomaly/remediation/drift-event counts,
-    link to the full report at `/report`.
+    link to the full report at `/report`. The report page carries its own way back: a red
+    X pinned top-left (and Escape) with a relative `./` href, which resolves to `/` at
+    OpsBrain's origin and to `/fleet/` when the app is embedded in the Hermes jobs Home
+    iframe. Clicking the Hermes jobs **Home** tab also reloads the embed to the dashboard.
 11. **Refinements** (from `ui_refinements.js`) — confidence recovery pulse, GPU drift
     decay graph, container restart-impact bars.
 

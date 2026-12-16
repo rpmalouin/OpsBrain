@@ -224,6 +224,9 @@ def tree(tmp_path, monkeypatch):
     monkeypatch.setattr(C, "TICKER_HEARTBEAT", home / "cron" / "ticker_heartbeat")
     monkeypatch.setattr(C, "TICKER_SUCCESS", home / "cron" / "ticker_last_success")
     monkeypatch.setattr(C, "LOGS_DIR", home / "logs")
+    # the UniFi tab must never reach the real gateway (or the live key) from a test
+    monkeypatch.setattr(C, "UNIFI_KEY_FILE", str(tmp_path / "no-unifi.key"))
+    monkeypatch.delenv("HERMES_DASH_UNIFI", raising=False)
     monkeypatch.setattr(
         C, "ALLOWED_DIRS", [home / "cron" / "output", home / "logs", home / "state", opsbrain / "reports"]
     )
@@ -643,6 +646,74 @@ def test_log_tail_is_truncated_with_a_note(tree, monkeypatch):
     assert reason == "ok"
     assert text.startswith("[showing the last 1000 of 5000 bytes")
     assert len(text) < 1200
+
+
+# ---------------------------------------------------------------- unifi tab
+def _unifi_block(**over):
+    block = {
+        "enabled": True, "up": True, "err": None, "site": "Default", "app_version": "10.3.58",
+        "gateway": {"name": "DemoGateway", "model": "UCGF", "state": "setup"},
+        "wan": [{"name": "Internet 1", "type": "DHCP", "status": "UP"}],
+        "devices": [
+            {"name": "Gateway", "model": "UDMA6A8", "type": "ugw", "state": "ONLINE"},
+            {"name": "AP Office", "model": "U7PG2", "type": "uap", "state": "OFFLINE"},
+        ],
+        "clients": {"total": 5, "listed": 3, "wired": 1, "wireless": 1, "guest": 1},
+        "anomalies": ["device AP Office is OFFLINE"],
+    }
+    block.update(over)
+    return block
+
+
+def test_unifi_without_a_key_file_is_unconfigured_and_makes_no_call(tree, monkeypatch):
+    calls = []
+    monkeypatch.setattr(C, "_collect_unifi_block", lambda cfg: calls.append(cfg) or {"enabled": True})
+    doc = C.collect_unifi()
+    assert doc["state"] == "unconfigured"
+    assert "no API key" in (doc["err"] or "")
+    assert calls == [], "no key on disk means no gateway request at all"
+    assert doc["counts"]["devices"] == 0
+
+
+def test_unifi_disabled_by_env_is_quiet(tree, monkeypatch):
+    monkeypatch.setenv("HERMES_DASH_UNIFI", "0")
+    monkeypatch.setattr(C, "_collect_unifi_block", lambda cfg: pytest.fail("disabled tab must not call"))
+    doc = C.collect_unifi()
+    assert doc["state"] == "disabled" and doc["err"] is None
+
+
+def test_unifi_document_counts_and_states(tmp_path, tree, monkeypatch):
+    key = tmp_path / "unifi.key"
+    key.write_text("dummy-key\n")
+    monkeypatch.setattr(C, "UNIFI_KEY_FILE", str(key))
+    monkeypatch.setattr(C, "_collect_unifi_block", lambda cfg: _unifi_block())
+    doc = C.collect_unifi()
+    assert doc["state"] == "ok"
+    assert doc["label"] == "UniFi — DemoGateway"
+    assert doc["site"] == "Default" and doc["app_version"] == "10.3.58"
+    assert doc["counts"]["devices"] == 2 and doc["counts"]["devices_online"] == 1
+    assert doc["counts"]["wan"] == 1 and doc["counts"]["wan_up"] == 1
+    assert doc["counts"]["clients"] == 5 and doc["counts"]["wireless"] == 1
+    assert doc["sources"]["integration_api"]["ok"] is True
+    assert doc["anomalies"] == ["device AP Office is OFFLINE"]
+
+
+def test_unifi_auth_failure_is_unreachable_with_the_error_shown(tmp_path, tree, monkeypatch):
+    key = tmp_path / "unifi.key"
+    key.write_text("bad-key\n")
+    monkeypatch.setattr(C, "UNIFI_KEY_FILE", str(key))
+    monkeypatch.setattr(C, "_collect_unifi_block", lambda cfg: _unifi_block(up=False, err="sites: HTTP 401"))
+    doc = C.collect_unifi()
+    assert doc["state"] == "unreachable"
+    assert doc["err"] == "sites: HTTP 401"
+    assert doc["sources"]["integration_api"]["ok"] is False
+
+
+def test_server_serves_the_unifi_host(http):
+    base, _ = http
+    code, body = _get(base + "/api/state?host=unifi")
+    assert code == 200
+    assert json.loads(body)["state"] == "unconfigured"
 
 
 # ---------------------------------------------------------------- server

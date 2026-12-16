@@ -35,10 +35,11 @@ from hermes_dash import collector as C  # noqa: E402
 
 STATIC = HERE / "static"
 STATIC_FILES = {"app.js", "app.css", "index.html"}
-HOSTS = ("dockervm", "macstudio", "ollamabox")
-# The ollama box costs one SSH round trip (~0.5 s) per collect, so it is cached longer and
-# only fetched while its tab is the one being viewed (see static/app.js).
-CACHE_TTL = {"dockervm": 3.0, "macstudio": 3.0, "ollamabox": 45.0}
+HOSTS = ("dockervm", "macstudio", "ollamabox", "unifi")
+# The ollama tab costs one SSH round trip (~0.5 s) and the unifi tab a handful of gateway
+# calls, so both are cached longer and only fetched while their tab is the one being viewed
+# (see static/app.js).
+CACHE_TTL = {"dockervm": 3.0, "macstudio": 3.0, "ollamabox": 45.0, "unifi": 45.0}
 
 # Names the front door may proxy here with. The bind stays loopback; caddy is
 # host-networked and dials 127.0.0.1, so the ONLY thing that changes when a route

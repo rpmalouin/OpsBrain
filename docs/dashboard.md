@@ -57,7 +57,9 @@ list of log files streamed on change).
 10. **Daily Report Preview** — last-24h summary, anomaly/remediation/drift-event counts,
     link to the full report at `/report`. The report includes a **Remote hosts** section: per
     remote docker host its container table (state, CPU, RAM, restarts), Dockhand drift detail,
-    Netdata active alarms and Dozzle liveness (or `Unreachable: <reason>`). The report page carries its own way back: a red
+    Netdata active alarms and Dozzle liveness (or `Unreachable: <reason>`), and — when
+    `sources.unifi` is enabled — a **UniFi network** section (gateway, WAN interfaces, adopted
+    devices, connected client counts, anomalies; omitted entirely while the source is off). The report page carries its own way back: a red
     X pinned top-left (and Escape) with a relative `./` href, which resolves to `/` at
     OpsBrain's origin and to `/fleet/` when the app is embedded in the Hermes jobs Home
     iframe. Clicking the Hermes jobs **Home** tab also reloads the embed to the dashboard.

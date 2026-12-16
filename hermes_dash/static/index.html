@@ -19,6 +19,7 @@
     <button class="tab" data-tab="dockervm" role="tab">dockerVM</button>
     <button class="tab" data-tab="macstudio" role="tab">Mac Studio</button>
     <button class="tab" data-tab="ollamabox" role="tab">Ollama</button>
+    <button class="tab" data-tab="unifi" role="tab">UniFi</button>
   </nav>
   <div class="meta">
     <span id="conn" class="chip">connecting…</span>
@@ -36,10 +37,12 @@
   <section id="pane-dockervm" class="pane hidden"></section>
   <section id="pane-macstudio" class="pane hidden"></section>
   <section id="pane-ollamabox" class="pane hidden"></section>
+  <section id="pane-unifi" class="pane hidden"></section>
 </main>
 
 <footer>
-  Read-only: reads the Hermes cron store, run database, job output folder, gateway state and logs.
+  Read-only: reads the Hermes cron store, run database, job output folder, gateway state and logs,
+  plus the ollama box and the UniFi gateway's own Integration API.
   No model in the loop, no writes to any Hermes profile. Snapshots: a separate timer writes a static copy.
 </footer>
 

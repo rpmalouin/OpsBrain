@@ -115,6 +115,72 @@ def remote_hosts_section(coll):
     return "## Remote hosts\n\n" + "\n".join(blocks)
 
 
+def unifi_section(coll):
+    """Render the '## UniFi network' report section from `collector.unifi`.
+
+    Returns '' when the source is absent or disabled (so a host without a UniFi
+    gateway renders exactly as before), and names the error when the gateway could not
+    be read instead of printing empty-but-healthy lines.
+    """
+    u = coll.get("unifi")
+    if not isinstance(u, dict) or u.get("enabled") is False:
+        return ""
+    if not u.get("up"):
+        return "## UniFi network\n\n- **Unreachable**: " + str(u.get("err") or "no data") + "\n"
+
+    gw = u.get("gateway") or {}
+    L = ["## UniFi network", ""]
+    gw_line = f"- Gateway: **{gw.get('name') or '?'}**"
+    if gw.get("model"):
+        gw_line += f" ({gw['model']})"
+    if gw.get("state"):
+        gw_line += f" · state {gw['state']}"
+    if u.get("site"):
+        gw_line += f" · site {u['site']}"
+    if u.get("app_version"):
+        gw_line += f" · Network {u['app_version']}"
+    L.append(gw_line)
+
+    wan = u.get("wan") or []
+    if wan:
+        parts = [f"{w.get('name') or 'WAN'} {w.get('status') or '?'}" for w in wan]
+        L.append("- WAN: " + " · ".join(parts))
+
+    devices = u.get("devices") or []
+    if devices:
+        off = [f"{d.get('name')} ({(d.get('state') or '?')})" for d in devices
+               if (d.get("state") or "").upper() != "ONLINE"]
+        L.append(f"- Devices: **{len(devices)} adopted, {len(devices) - len(off)} online**")
+        if off:
+            L.append("    - not online: " + ", ".join(off))
+        L.append("")
+        L.append("| Device | Model | Type | State | Clients | Firmware |")
+        L.append("| --- | --- | --- | --- | --- | --- |")
+        for d in devices:
+            L.append(f"| {d.get('name') or '?'} | {d.get('model') or '?'} | {d.get('type') or '?'} "
+                     f"| {d.get('state') or '?'} | {d.get('clients') if d.get('clients') is not None else '—'} "
+                     f"| {d.get('firmware') or '—'} |")
+
+    cl = u.get("clients") or {}
+    if cl.get("total") is not None:
+        L.append("")
+        L.append(f"- Clients: **{cl.get('total')} connected** "
+                 f"(wired {cl.get('wired', 0)}, wireless {cl.get('wireless', 0)}, guest {cl.get('guest', 0)})")
+
+    anomalies = u.get("anomalies") or []
+    if anomalies:
+        L.append("")
+        L.append("- Anomalies:")
+        for a in anomalies:
+            L.append(f"    - {a}")
+
+    if u.get("err"):
+        L.append("")
+        L.append(f"- Partial read: {u['err']}")
+    L.append("")
+    return "\n".join(L)
+
+
 def render_report(datestr, coll, qwen, ad, gpu_section=""):
     now = datetime.now().strftime("%Y-%m-%d %H:%M UTC")
     L = []
@@ -187,6 +253,12 @@ def render_report(datestr, coll, qwen, ad, gpu_section=""):
     remote_section = remote_hosts_section(coll)
     if remote_section:
         L.append(remote_section.strip())
+        L.append("")
+
+    # ---- UniFi gateway: WAN, adopted devices, client counts ----
+    unifi_sec = unifi_section(coll)
+    if unifi_sec:
+        L.append(unifi_sec.strip())
         L.append("")
 
     # ---- Cluster Summary (federation) ----

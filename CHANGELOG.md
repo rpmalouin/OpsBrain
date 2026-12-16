@@ -8,6 +8,20 @@ milestone).
 ## [Unreleased]
 
 ### Added
+- **UniFi gateway on the tabbed shell and in the daily report (2026-12-16).** New **UniFi** tab on
+  the 9130 / `hermesjobs.home` page (sixth tab after Ollama) reading the UniFi Network Integration
+  API (`/proxy/network/integration/v1`, `X-API-KEY`) from the UCG Fiber at 10.1.10.1: gateway
+  name/model, WAN interfaces, adopted devices (state, model, clients, firmware, uptime) and
+  connected client **counts** (wired/wireless/guest — no hostnames or addresses), plus anomalies
+  (devices not ONLINE, WAN DOWN). One shared client, `unifi_ingest.py` at the repo root, feeds both
+  the tab (`hermes_dash/collector.py::collect_unifi`, cached 45 s, fetched only while its tab is
+  open, carried into the static snapshot) and the pipeline (`collector/collector.py` →
+  `collector.json["unifi"]`), and `scheduler/report.py::unifi_section` renders a `## UniFi network`
+  section in the daily report. Read-only, no model in the loop, no reasoner digest change.
+  `sources.unifi.enabled` is **false** in the repo config and the tab's switch is the key file
+  (`/etc/opsbrain/unifi.key`): with no key the collector emits `{"enabled": false}`, the report
+  section is omitted and the tab says "not configured" (no gateway call is made). TLS verification
+  is off for the gateway IP only (self-signed `CN=unifi.local`). +20 tests (512 total).
 - **Remote-host data reaches every report (2026-12-14).** The ollama box's Netdata (`127.0.0.1:19999`)
   and Dozzle (`127.0.0.1:8082`) — both loopback-only there — are fetched on the same SSH call that
   already reads its Docker and Dockhand (`sources.remote_hosts.ollama.netdata` / `.dozzle`) and

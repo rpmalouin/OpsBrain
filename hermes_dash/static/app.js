@@ -12,7 +12,7 @@
   "use strict";
 
   var REFRESH_MS = 30000;
-  var HOSTS = ["dockervm", "macstudio", "ollamabox"];
+  var HOSTS = ["dockervm", "macstudio", "ollamabox", "unifi"];
   var STATIC = !!window.__HERMES_STATIC__;
 
   // The Home tab embeds the OpsBrain page. It used to be an iframe of https://opsbrain.home
@@ -35,7 +35,7 @@
     tab: "home",
     detail: null, // {host, jobId}
     q: "",
-    data: { dockervm: null, macstudio: null, ollamabox: null },
+    data: { dockervm: null, macstudio: null, ollamabox: null, unifi: null },
     generatedAt: null,
     err: null,
     lastOk: null,
@@ -195,10 +195,11 @@
   function refresh() {
     if (STATIC) return;
     if (document.visibilityState !== "visible") return;
-    // the ollama tab costs an SSH round trip on the far host, so it is fetched only while
-    // it is the tab being viewed (dockervm/macstudio are local files and always fetched)
+    // the ollama tab costs an SSH round trip on the far host and the unifi tab a handful of
+    // gateway calls, so both are fetched only while they are the tab being viewed
+    // (dockervm/macstudio are local files and always fetched)
     var want = HOSTS.filter(function (h) {
-      return h !== "ollamabox" || ui.tab === "ollamabox";
+      return h === "dockervm" || h === "macstudio" || ui.tab === h;
     });
     Promise.all(want.map(function (h) {
       return fetchHost(h).then(function (doc) { return [h, doc]; });
@@ -911,6 +912,114 @@
     }
   }
 
+  // ---------------------------------------------------------------- UniFi gateway cards
+  function renderUnifi(pane, doc) {
+    var grid = pane.querySelector(".grid");
+    var state = doc.state || (doc.err ? "unreachable" : "ok");
+    if (state === "disabled" || state === "unconfigured") {
+      putCard(grid, "unifi-config", cardTitle("UniFi gateway") +
+        '<div class="empty">' + esc(
+          state === "disabled"
+            ? "The UniFi tab is switched off on this server (HERMES_DASH_UNIFI=0)."
+            : "Not configured: " + (doc.err || "no API key on this server")
+        ) + "</div>", { wide: true });
+      return;
+    }
+
+    var gw = doc.gateway || {};
+    var c = doc.counts || {};
+    var devices = doc.devices || [];
+    var wan = doc.wan || [];
+    var clients = doc.clients || {};
+    var anomalies = doc.anomalies || [];
+    var offline = (c.devices || 0) - (c.devices_online || 0);
+    var wanDown = (c.wan || 0) - (c.wan_up || 0);
+
+    var head = state === "unreachable"
+      ? '<div class="row">' + levelChip("CRITICAL") + '<div class="grow"><strong>Gateway read failed</strong>' +
+        '<div class="muted">' + esc(doc.err || "no response from the gateway API") + "</div></div></div>"
+      : "";
+
+    var tiles =
+      tile("Gateway", gw.state || (state === "ok" ? "up" : "?"),
+        esc(gw.model || "model ?") + (gw.name ? " · " + esc(gw.name) : ""),
+        state === "ok" ? "ok" : "crit") +
+      tile("Devices", (c.devices_online === undefined ? "?" : c.devices_online) + " / " + (c.devices === undefined ? "?" : c.devices),
+        "online / adopted", offline ? "crit" : "ok") +
+      tile("WAN", (c.wan_up === undefined ? "?" : c.wan_up) + " / " + (c.wan === undefined ? "?" : c.wan),
+        "up / interfaces", wanDown ? "warn" : "") +
+      tile("Clients", clients.total === null || clients.total === undefined ? "—" : clients.total,
+        (clients.wired || 0) + " wired · " + (clients.wireless || 0) + " wireless · " + (clients.guest || 0) + " guest") +
+      tile("Anomalies", anomalies.length, anomalies.length ? "see the anomalies card" : "nothing flagged",
+        anomalies.length ? "warn" : "ok");
+    putCard(grid, "tiles", cardTitle("At a glance") + head + '<div class="tiles">' + tiles + "</div>", { wide: true });
+
+    var wt = '<table><thead><tr><th>WAN</th><th>Type</th><th>Status</th></tr></thead><tbody>';
+    wan.forEach(function (w) {
+      var st = (w.status || "").toUpperCase();
+      var ok = st === "UP";
+      wt += "<td><strong>" + esc(w.name || "—") + "</strong></td>" +
+        "<td>" + esc(w.type || "—") + "</td>" +
+        "<td>" + (ok ? '<span class="tag ok">UP</span>' : '<span class="tag crit">' + esc(w.status || "?") + "</span>") + "</td></tr>";
+    });
+    if (!wan.length) wt += '<tr><td colspan="3" class="empty">the API listed no WAN interface</td></tr>';
+    wt += "</tbody></table>";
+    putCard(grid, "wan", cardTitle("WAN", wan.length) + '<div class="tbl-scroll">' + wt + "</div>", { wide: true });
+
+    var dt = '<table><thead><tr><th>Device</th><th>Model</th><th>Type</th><th>State</th><th class="n">Clients</th><th>Firmware</th><th class="n">Uptime</th></tr></thead><tbody>';
+    devices.forEach(function (d) {
+      var ds = (d.state || "").toUpperCase();
+      var ok = ds === "ONLINE";
+      dt += "<td><strong>" + esc(d.name || "?") + "</strong></td>" +
+        "<td>" + esc(d.model || "—") + "</td>" +
+        "<td>" + esc(d.type || "—") + "</td>" +
+        "<td>" + (ok ? '<span class="tag ok">ONLINE</span>' : '<span class="tag crit">' + esc(d.state || "?") + "</span>") + "</td>" +
+        '<td class="n">' + (d.clients === null || d.clients === undefined ? "—" : esc(d.clients)) + "</td>" +
+        "<td>" + esc(d.firmware || "—") + "</td>" +
+        '<td class="n nowrap">' + (d.uptime_s === null || d.uptime_s === undefined ? "—" : esc(fmtAge(d.uptime_s))) + "</td></tr>";
+    });
+    if (!devices.length) dt += '<tr><td colspan="7" class="empty">no adopted device came back from the API</td></tr>';
+    dt += "</tbody></table>";
+    putCard(grid, "devices", cardTitle("Adopted devices", devices.length) + '<div class="tbl-scroll">' + dt + "</div>", { wide: true });
+
+    var ct = '<dl class="kv">' +
+      "<dt>connected</dt><dd><strong>" + (clients.total === null || clients.total === undefined ? "—" : esc(clients.total)) + "</strong></dd>" +
+      "<dt>wired</dt><dd>" + esc(clients.wired === null || clients.wired === undefined ? "—" : clients.wired) + "</dd>" +
+      "<dt>wireless</dt><dd>" + esc(clients.wireless === null || clients.wireless === undefined ? "—" : clients.wireless) + "</dd>" +
+      "<dt>guest</dt><dd>" + esc(clients.guest === null || clients.guest === undefined ? "—" : clients.guest) + "</dd>" +
+      "<dt>counted</dt><dd>" + esc(clients.listed === undefined ? "—" : clients.listed) + " row(s) read</dd>" +
+      "</dl>" +
+      '<div class="muted" style="margin-top:.4rem">Counts only — client names and addresses stay off this page on purpose.</div>';
+    putCard(grid, "clients", cardTitle("Connected clients") + ct, { wide: true });
+
+    var an = anomalies.length
+      ? anomalies.map(function (a) { return '<div class="row">' + levelChip("WARNING") + '<div class="grow">' + esc(a) + "</div></div>"; }).join("")
+      : '<div class="empty good">Nothing flagged: every adopted device is online and no WAN interface is down.</div>';
+    putCard(grid, "anomalies", cardTitle("Anomalies", anomalies.length) + an, { wide: true });
+
+    var src = doc.sources || {};
+    var st = '<table><thead><tr><th>Source</th><th>Target</th><th class="n">Latency</th><th>State</th></tr></thead><tbody>';
+    Object.keys(src).forEach(function (key) {
+      var s = src[key] || {};
+      st += "<td>" + esc(key) + "</td>" +
+        '<td class="mono" style="overflow-wrap:anywhere">' + esc(s.target || "") +
+        (s.key_file ? '<div class="muted">key file ' + esc(s.key_file) + "</div>" : "") + "</td>" +
+        '<td class="n nowrap">' + (s.latency_ms === null || s.latency_ms === undefined ? "—" : esc(s.latency_ms) + " ms") + "</td>" +
+        "<td>" + (s.ok ? '<span class="tag ok">ok</span>' : '<span class="tag crit">' + esc(s.error || "failed") + "</span>") + "</td></tr>";
+    });
+    st += "</tbody></table>" +
+      '<div class="muted" style="margin-top:.4rem">Official UniFi Network Integration API with an API key (X-API-KEY), read-only GETs. ' +
+      "Site " + esc(doc.site || "?") + " · Network " + esc(doc.app_version || "?") + ". Fetched only while this tab is being viewed, cached 45 s.</div>";
+    putCard(grid, "sources", cardTitle("What this reads") + st, { wide: true });
+
+    var gaps = doc.not_connected || [];
+    if (gaps.length) {
+      putCard(grid, "gap", cardTitle("Not connected") + gaps.map(function (line) {
+        return '<div class="row"><div class="grow">' + esc(line) + "</div></div>";
+      }).join(""), { wide: true });
+    }
+  }
+
   // ---------------------------------------------------------------- job detail
   function renderDetail(pane, doc) {
     var job = (doc.jobs || []).filter(function (j) { return j.id === ui.detail.jobId; })[0];
@@ -1037,12 +1146,13 @@
     if (mode === "detail") renderDetail(pane, doc);
     else if (host === "dockervm") renderDockerVm(pane, doc);
     else if (host === "ollamabox") renderOllamaBox(pane, doc);
+    else if (host === "unifi") renderUnifi(pane, doc);
     else renderMacStudio(pane, doc);
   }
 
   function render() {
     renderChrome();
-    ["home", "dockervm", "macstudio", "ollamabox"].forEach(function (name) {
+    ["home", "dockervm", "macstudio", "ollamabox", "unifi"].forEach(function (name) {
       var pane = document.getElementById("pane-" + name);
       if (!pane) return;
       var show = ui.tab === name;

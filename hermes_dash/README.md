@@ -1,7 +1,8 @@
 # Hermes cron dashboard (loopback-only, read-only, no model)
 
-Four tabs in one page: the existing OpsBrain dashboard (home), **dockerVM — Hermes**,
-**Mac Studio — Hermes** and **Ollama** (the inference box at 10.1.10.30). It answers "what are my scheduled jobs doing, what is
+Five tabs in one page: the existing OpsBrain dashboard (home), **dockerVM — Hermes**,
+**Mac Studio — Hermes**, **Ollama** (the inference box at 10.1.10.30) and **UniFi** (the
+gateway at 10.1.10.1). It answers "what are my scheduled jobs doing, what is
 failing or overdue, what did they say" without putting a model in the loop: a script
 reads files and SQLite on this host and a small local web server renders them.
 
@@ -62,6 +63,21 @@ Mac Studio tab:
 |---|---|---|
 | Job counts, failing, overdue, worst age/period | `logs/macstudio_node.json` → `hermes_cron` (written by the Mac's own 15-minute producer) | document age from file mtime; `ok` < 45 min, `stale` < 2 h, `dead` after |
 | Alerts, gateway heartbeat, host, Time Machine, mounts, disk % | same document (`alerts[]`, `gateway`, `host`, `time_machine`, `mounts[]`, `disks[]`) | same |
+
+UniFi tab (`hermes_dash/collector.py::collect_unifi` → `unifi_ingest.py`, shared with the OpsBrain collector):
+
+| Section | Source | Freshness |
+|---|---|---|
+| Gateway name/model, site, Network app version | `https://10.1.10.1/api/system` (unauthenticated facts endpoint) + `/proxy/network/integration/v1/{info,sites}` with `X-API-KEY` | live per request, cached 45 s |
+| WAN interfaces (name, type, status), adopted devices (name, model, type, state, clients, firmware, uptime), connected client COUNTS | `/proxy/network/integration/v1/sites/{id}/{wans,devices,clients}` | same |
+| Anomalies | devices whose state is not ONLINE, WANs reporting DOWN, gateway state offline | same |
+
+The API key lives at `/etc/opsbrain/unifi.key` (0600, `HERMES_DASH_UNIFI_KEY_FILE` overrides) and is
+the switch: **no key file → no gateway call**, and the tab says "not configured" instead of
+erroring. `HERMES_DASH_UNIFI=0` turns the tab off, `=1` forces the call. Only counts of clients
+are shown — no hostnames or addresses. The gateway's `X-API-KEY` never appears in a response,
+an error string or the snapshot. The console certificate is self-signed, so TLS verification is
+off for the gateway address only.
 
 ## The Home tab embeds OpsBrain on THIS origin — no second login
 

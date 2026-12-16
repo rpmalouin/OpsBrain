@@ -266,3 +266,64 @@ def test_federation_finds_remote_block_from_collector(tmp_path, monkeypatch):
     assert FC._remote_host_block({"name": "ollamabox", "ssh_host": "ollama"})["label"] == "Ollama"
     assert FC._remote_host_block({"name": "other", "remote_host": "ollama"})["label"] == "Ollama"
     assert FC._remote_host_block({"name": "nope"}) is None
+
+
+# ------------------------------------------------- UniFi network section
+def _unifi_block(**over):
+    block = {
+        "enabled": True, "up": True, "err": None, "site": "Default", "app_version": "10.3.58",
+        "gateway": {"name": "DemoGateway", "model": "UCGF", "state": "setup"},
+        "wan": [{"name": "Internet 1", "type": "DHCP", "status": "UP"}],
+        "devices": [
+            {"name": "Gateway", "model": "UDMA6A8", "type": "ugw", "state": "ONLINE",
+             "clients": 12, "firmware": "4.2.8"},
+            {"name": "AP Office", "model": "U7PG2", "type": "uap", "state": "OFFLINE",
+             "clients": None, "firmware": None},
+        ],
+        "clients": {"total": 5, "listed": 3, "wired": 1, "wireless": 1, "guest": 1},
+        "anomalies": ["device AP Office is OFFLINE"],
+    }
+    block.update(over)
+    return block
+
+
+def test_report_unifi_section_renders_gateway_devices_clients_anomalies():
+    sec = RP.unifi_section({"unifi": _unifi_block()})
+    assert sec.startswith("## UniFi network")
+    assert "Gateway: **DemoGateway** (UCGF) · state setup · site Default · Network 10.3.58" in sec
+    assert "- WAN: Internet 1 UP" in sec
+    assert "- Devices: **2 adopted, 1 online**" in sec
+    assert "not online: AP Office (OFFLINE)" in sec
+    assert "| Gateway | UDMA6A8 | ugw | ONLINE | 12 | 4.2.8 |" in sec
+    assert "Clients: **5 connected** (wired 1, wireless 1, guest 1)" in sec
+    assert "    - device AP Office is OFFLINE" in sec
+
+
+def test_report_unifi_section_is_silent_when_absent_or_disabled():
+    assert RP.unifi_section({}) == ""
+    assert RP.unifi_section({"unifi": {"enabled": False}}) == ""
+    assert RP.unifi_section({"unifi": "not a block"}) == ""
+
+
+def test_report_unifi_section_unreachable_names_the_error():
+    sec = RP.unifi_section({"unifi": _unifi_block(up=False, err="sites: HTTP 401")})
+    assert "**Unreachable**: sites: HTTP 401" in sec
+
+
+def test_report_unifi_section_notes_a_partial_read():
+    sec = RP.unifi_section({"unifi": _unifi_block(err="clients: HTTP 500")})
+    assert "Partial read: clients: HTTP 500" in sec
+    assert "| Gateway |" in sec
+
+
+def test_report_body_includes_the_unifi_section():
+    body = RP.render_report("2026-12-16", _coll(unifi=_unifi_block()),
+                            {"confidence": 0.9, "summary": "ok", "warnings": []},
+                            {"executed": [], "skipped": [], "blocked": [], "warnings": []})
+    assert "## UniFi network" in body
+    assert "Gateway: **DemoGateway**" in body
+    # and the section stays away when the source is off
+    body_off = RP.render_report("2026-12-16", _coll(unifi={"enabled": False}),
+                                {"confidence": 0.9, "summary": "ok", "warnings": []},
+                                {"executed": [], "skipped": [], "blocked": [], "warnings": []})
+    assert "## UniFi network" not in body_off

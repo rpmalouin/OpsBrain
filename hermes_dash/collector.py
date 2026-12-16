@@ -29,6 +29,7 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +50,20 @@ OLLAMA_URL = os.environ.get("HERMES_DASH_OLLAMA_URL", "http://10.1.10.30:11434")
 OLLAMA_SSH = os.environ.get("HERMES_DASH_OLLAMA_SSH", "ollama")
 OLLAMA_HTTP_TIMEOUT = 3.0
 OLLAMA_SSH_TIMEOUT = 10.0
+
+# The UniFi gateway (UCG Fiber at 10.1.10.1): official Network Integration API with an
+# API key (X-API-KEY header). The key file is the switch — no key, no calls; the tab
+# says "not configured" rather than erroring. HERMES_DASH_UNIFI=0/1 forces it.
+UNIFI_URL = os.environ.get("HERMES_DASH_UNIFI_URL", "https://10.1.10.1")
+UNIFI_KEY_FILE = os.environ.get("HERMES_DASH_UNIFI_KEY_FILE", "/etc/opsbrain/unifi.key")
+UNIFI_TIMEOUT = 5.0
+UNIFI_VERIFY_TLS = False
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+from unifi_ingest import API_PREFIX as UNIFI_API_PREFIX  # noqa: E402
+from unifi_ingest import collect_unifi as _collect_unifi_block  # noqa: E402
 
 JOBS_FILE = HERMES_HOME / "cron" / "jobs.json"
 EXEC_DB = HERMES_HOME / "cron" / "executions.db"
@@ -1167,6 +1182,94 @@ def collect_ollamabox(ref: datetime | None = None) -> dict:
     }
 
 
+def collect_unifi(ref: datetime | None = None) -> dict:
+    """The UniFi gateway tab: WAN, adopted devices and client COUNTS from the gateway's
+    official Integration API — read-only, no model in the loop.
+
+    The API key file is the gate: no key → state "unconfigured" and no network call;
+    HERMES_DASH_UNIFI=0 turns the tab off, =1 forces the call (key errors are reported
+    as such). ``collect_all`` includes this host, so the static snapshot carries it.
+    """
+    ref = ref or now_utc()
+    key_file = UNIFI_KEY_FILE
+    key_present = Path(key_file).expanduser().is_file()
+    forced = (os.environ.get("HERMES_DASH_UNIFI") or "").strip().lower()
+    if forced in ("0", "false", "no", "off"):
+        enabled = False
+    elif forced in ("1", "true", "yes", "on"):
+        enabled = True
+    else:
+        enabled = key_present
+
+    cfg = {"sources": {"unifi": {
+        "enabled": enabled,
+        "base_url": UNIFI_URL,
+        "api_key_file": key_file,
+        "timeout_s": UNIFI_TIMEOUT,
+        "verify_tls": UNIFI_VERIFY_TLS,
+    }}}
+    t0 = time.monotonic()
+    block: dict = _collect_unifi_block(cfg) if enabled else {"enabled": False}
+    latency_ms = round((time.monotonic() - t0) * 1000, 1)
+
+    if not enabled:
+        state = "disabled" if (forced in ("0", "false", "no", "off")) else "unconfigured"
+        err = None if state == "disabled" else (
+            f"no API key at {key_file} — create one under Network -> Settings -> Integrations -> API keys"
+        )
+    else:
+        state = "ok" if block.get("up") else "unreachable"
+        err = block.get("err")
+
+    gateway = block.get("gateway") or {}
+    devices = block.get("devices") or []
+    wan = block.get("wan") or []
+    clients = block.get("clients") or {}
+    label = "UniFi — " + (gateway.get("name") or UNIFI_URL.replace("https://", "").replace("http://", ""))
+    counts = {
+        "devices": len(devices),
+        "devices_online": sum(1 for d in devices if (d.get("state") or "").upper() == "ONLINE"),
+        "wan": len(wan),
+        "wan_up": sum(1 for w in wan if (w.get("status") or "").upper() == "UP"),
+        "clients": clients.get("total"),
+        "wired": clients.get("wired"),
+        "wireless": clients.get("wireless"),
+        "guest": clients.get("guest"),
+    }
+    not_connected = [
+        "no per-client names or addresses: the tab shows counts only, so private "
+        "hostnames never land on a page that can be screenshotted",
+        "no throughput, uptime or wifi-quality history: the Integration API returns "
+        "current state, not time series",
+    ]
+    return {
+        "host_id": "unifi",
+        "kind": "unifi",
+        "label": label,
+        "as_of": iso(ref),
+        "state": state,
+        "err": err,
+        "site": block.get("site"),
+        "app_version": block.get("app_version"),
+        "gateway": gateway,
+        "wan": wan,
+        "devices": devices,
+        "clients": clients,
+        "anomalies": block.get("anomalies") or [],
+        "counts": counts,
+        "sources": {
+            "integration_api": {
+                "target": UNIFI_URL.rstrip("/") + UNIFI_API_PREFIX,
+                "key_file": key_file,
+                "ok": state == "ok",
+                "error": err,
+                "latency_ms": latency_ms if enabled else None,
+            }
+        },
+        "not_connected": not_connected,
+    }
+
+
 def collect(host: str, ref: datetime | None = None) -> dict:
     if host == "dockervm":
         return collect_dockervm(ref)
@@ -1174,6 +1277,8 @@ def collect(host: str, ref: datetime | None = None) -> dict:
         return collect_macstudio(ref)
     if host == "ollamabox":
         return collect_ollamabox(ref)
+    if host == "unifi":
+        return collect_unifi(ref)
     raise ValueError(f"unknown host: {host}")
 
 
@@ -1185,5 +1290,6 @@ def collect_all(ref: datetime | None = None) -> dict:
             "dockervm": collect_dockervm(ref),
             "macstudio": collect_macstudio(ref),
             "ollamabox": collect_ollamabox(ref),
+            "unifi": collect_unifi(ref),
         },
     }

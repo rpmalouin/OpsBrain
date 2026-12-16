@@ -98,6 +98,13 @@ sources:
     enabled: true
     report_path: /appdata/OpsBrain/logs/vault_drift_report.json   # written by an external cron
     max_age_s: 691200             # ~8 days before the report is flagged stale
+  unifi:                          # UniFi Network Integration API — read-only, off by default
+    enabled: false                # true on dockerVM once /etc/opsbrain/unifi.key exists
+    base_url: https://10.1.10.1   # the Integration API lives at /proxy/network/integration/v1
+    api_key_file: /etc/opsbrain/unifi.key   # 0600; Network -> Settings -> Integrations -> API keys
+    timeout_s: 5
+    verify_tls: false             # UniFi OS console certificate is self-signed (CN=unifi.local)
+    site: ""                      # empty = first site the API lists
   gpu_reconcile:                  # NVIDIA driver/library mismatch — notify-only
     enabled: true
     log_path: /var/log/nvidia-module-reconcile.log   # written by the driver-reconcile apt hook

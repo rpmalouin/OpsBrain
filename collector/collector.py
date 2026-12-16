@@ -29,6 +29,7 @@ from dockhand_ingest import collect_dockhand  # noqa: E402
 from remote_hosts import collect_remote_hosts  # noqa: E402
 from vault_drift_ingest import collect_vault_drift  # noqa: E402
 from gpu_reconcile_ingest import collect_gpu_reconcile  # noqa: E402
+from unifi_ingest import collect_unifi  # noqa: E402  (repo root, shared with hermes_dash)
 
 log = get_logger("collector")
 
@@ -873,6 +874,9 @@ def collect_all(cfg):
     # local sections so a slow or dead remote cannot delay them, and never raises: an
     # unreachable host is a block that says so.
     doc["remote_hosts"] = collect_remote_hosts(cfg)
+    # UniFi gateway (official Integration API, API key). OFF unless sources.unifi.enabled;
+    # collected last so an unreachable gateway cannot delay any local section.
+    doc["unifi"] = collect_unifi(cfg)
     doc["vault_drift"] = collect_vault_drift(cfg)
     doc["gpu_reconcile"] = collect_gpu_reconcile(cfg)
     doc["sources_healthy"] = sum(1 for k in ("netdata", "dozzle", "dockpeek", "docker", "gpu", "vm", "truenas")

@@ -7,8 +7,10 @@ remediation — all gated by dry-run by default. It also reasons about **multipl
 a unified cluster** (federation) and streams everything to a real-time dashboard.
 
 - **Poll:** Netdata, Dozzle, Dockpeek (Docker socket), `nvidia-smi`, `df`/`top`/`journalctl`,
-  TrueNAS SCALE REST API, **Dockhand** (desired-state registry → drift vs actual), and the
-  Hatchdoor **vault-drift** report (notify-only). Other docker hosts are read too over SSH
+  TrueNAS SCALE REST API, **Dockhand** (desired-state registry → drift vs actual), the
+  Hatchdoor **vault-drift** report (notify-only), and the **UniFi gateway** (official
+  Network Integration API, read-only GETs with an API key: WAN interfaces, adopted devices
+  with state/uptime/per-device client counts, and connected-client counts). Other docker hosts are read too over SSH
   (`sources.remote_hosts`): on ONE SSH call per cycle the ollama box's Docker, its own Dockhand
   registry, its **Netdata** alarms and its **Dozzle** liveness (both loopback-only on that host)
   are fetched into `collector.remote_hosts`. The Docker and Dockhand halves feed the
@@ -26,8 +28,8 @@ a unified cluster** (federation) and streams everything to a real-time dashboard
   cross-node anomaly/drift correlation)
 - **Report:** daily ops digest at `23:55`
 - **Watch:** the live panel grid over WebSocket (`:9120`), wrapped in a tabbed shell (`:9130`) whose
-  **Home** tab is that grid and whose other tabs — **dockerVM**, **Mac Studio**, **Ollama** — drill into
-  each machine feeding the cluster
+  **Home** tab is that grid and whose other tabs — **dockerVM**, **Mac Studio**, **Ollama**,
+  **UniFi** — drill into each machine feeding the cluster and the gateway on the LAN
 
 <img width="2752" height="1536" alt="image" src="https://github.com/user-attachments/assets/cb66a2de-b5ae-4df6-bd89-6d0e3d18dc48" />
 
@@ -36,7 +38,8 @@ a unified cluster** (federation) and streams everything to a real-time dashboard
 
 ```
 /appdata/OpsBrain/
-  collector/          polls & merges all sources -> logs/collector.json (incl. truenas, dockhand, vault_drift, gpu_reconcile, manual_stops)
+  collector/          polls & merges all sources -> logs/collector.json (incl. truenas, dockhand, vault_drift, gpu_reconcile, manual_stops, unifi)
+  unifi_ingest.py     UniFi Network Integration API client (shared by the collector and the hermes_dash UniFi tab)
   reasoner/           LLM prompt template + Ollama wrapper -> logs/reasoner_result.json
   hermes_actions/     remediation module + deterministic RULES -> logs/actions_result.json
   federation/         multi-node cluster collector + reasoner -> logs/cluster_{snapshot,reasoner_result}.json
@@ -46,9 +49,9 @@ a unified cluster** (federation) and streams everything to a real-time dashboard
   logs/               runtime JSON + opsbrain.log + notifications.jsonl
   reports/            daily markdown reports
   ui/                 real-time panel grid (FastAPI + WebSocket, :9120)
-  hermes_dash/        tabbed shell (FastAPI, loopback :9130): the grid as Home + one tab per machine
+  hermes_dash/        tabbed shell (FastAPI, loopback :9130): the grid as Home + one tab per machine + the UniFi gateway tab
   deploy/             systemd units + installer
-  tests/              pytest suite (492 tests)
+  tests/              pytest suite (516 tests)
   docs/               per-feature implementation guides
   media/              fork-owned README screenshots (re-shot when the UI changes)
   Dockerfile, docker-compose.yml, README.md, IMPLEMENTATION.md, CHANGELOG.md, .gitignore
@@ -73,11 +76,19 @@ card's own baseline and stuck-PID counter — and the timeline draws a VRAM tren
 `/api/gpu` also reports `available` + `error`, so a GPU the host can no longer read is
 visible instead of a silent all-clear. See `ui/README.md`.
 
-**`hermes_dash` — the tabbed shell** (`http://127.0.0.1:9130/`). One page, four tabs: **Home**
+**`hermes_dash` — the tabbed shell** (`http://127.0.0.1:9130/`). One page, five tabs: **Home**
 is that same panel grid, then **dockerVM**, **Mac Studio** and **Ollama** — one tab per
 machine feeding the cluster, each drilling into *that node's* scheduler: jobs with their
 failure/overdue state, open incidents, the next runs, run history, report links, per-job
-output and a log tail. It is the drill-down; the grid stays the summary.
+output and a log tail — and **UniFi**, the LAN gateway read-only through its official
+Network Integration API: gateway model and state, WAN interfaces, adopted devices with
+state, firmware, uptime and per-device client counts, connected-client counts
+(wired / wireless / guest — counts only, no hostnames or addresses) and anomalies (devices
+not online). The UniFi tab is gated by the API key file (same path both sides,
+`/etc/opsbrain/unifi.key`; `HERMES_DASH_UNIFI_KEY_FILE` overrides it on the shell; no key
+means no gateway call and a "not configured" card), it is
+fetched only while its tab is open and cached 45 s, and it costs no model tokens. It is the
+drill-down; the grid stays the summary.
 
 - **Home is the grid on the shell's own origin**, proxied under `/fleet/`: root-absolute
   paths re-pointed, JSON passed through byte-identical, the websocket relayed at `/stream`
@@ -92,7 +103,11 @@ output and a log tail. It is the drill-down; the grid stays the summary.
   is visible, and replaces a card in place only when its content hash changed, so scroll
   position, search text, the selected tab and an open drill-down all survive.
 
-<img width="2020" alt="The tabbed shell with four tabs — Home active, then dockerVM, Mac Studio and Ollama — showing the OpsBrain panel grid underneath: System Overview at 30% of 914G with 39/39 containers, Cluster Overview 97/100 with 3/3 nodes online, Node Comparison with dockerVM, the Mac Studio's macmon row, its six volumes and snapshot freshness, and the ollama box, then Dockhand (DockerVM) at 0 drift and Dockhand (Ollama) at 1 drift with one stack drifting (strata), Manual Stop Protection, Confidence Trend and Confidence Recovery, Drift Decay Curve, Restart Impact, Daily Report Preview, OpsBrain Decisions, and the two Container Health tables (DockerVM and Ollama) below the fold" src="media/tabs.png" />
+<img width="2020" alt="The tabbed shell with five tabs — Home active, then dockerVM, Mac Studio, Ollama and UniFi — showing the OpsBrain panel grid underneath: System Overview at 30% of 914G with 39/39 containers, Cluster Overview 97/100 with 3/3 nodes online, Node Comparison with dockerVM, the Mac Studio's macmon row, its volumes and snapshot freshness, and the ollama box, then Dockhand (DockerVM) at 0 drift and Dockhand (Ollama) at 0 drift with a quiet event archive, Manual Stop Protection, Confidence Trend at 0.95 and Confidence Recovery, Drift Decay Curve, Restart Impact, Daily Report Preview, OpsBrain Decisions live at 0.99 confidence with two remote-host warnings, and the two Container Health tables (DockerVM and Ollama) below the fold" src="media/tabs.png" />
+
+The UniFi tab, shown here with demo data (the live tab reports the real gateway's devices):
+
+<img width="2020" alt="The UniFi tab: at-a-glance tiles for the gateway (ONLINE, UCG Fiber · DemoGateway), devices (4 of 5 online), WAN interfaces (2, the API reports no status), connected clients (53: 9 wired, 42 wireless, 2 guest) and 1 anomaly; then the WAN table naming Internet 1 and Internet 2, the Adopted devices table listing DemoGateway, AP Office, AP Loft and Switch Rack as ONLINE and AP Garage as OFFLINE with per-device clients, firmware and uptime, the Connected clients counts card, the Anomalies card naming the offline AP, and What this reads plus Not connected cards" src="media/unifi.png" />
 
 The Home tab's source — the grid on its own, full length:
 
@@ -119,6 +134,9 @@ sudo ./deploy/install.sh   # installs opsbrain.service; opsbrain-ui.service also
 
 # optional: the tabbed shell (grid as Home + one tab per machine, 127.0.0.1:9130)
 sudo ./hermes_dash/deploy/install.sh   # its own units + the 30-minute snapshot timer
+
+# optional: the UniFi gateway source (read-only Integration API, API key in a 0600 file)
+# sources.unifi: {enabled: true, base_url: https://<gateway>, api_key_file: /etc/opsbrain/unifi.key}
 ```
 
 **See `IMPLEMENTATION.md` for the entry-point index and `docs/` for full per-feature
@@ -136,7 +154,10 @@ protection, TrueNAS, federation, security, tests, troubleshooting). Release hist
    (`sources.remote_hosts`, the ollama box) are read read-only over the `ollama` SSH alias:
    `docker ps/stats/inspect`, that box's Dockhand SQLite, a tar of its compose trees mirrored
    under `state/remote-<key>/`, and its loopback Netdata + Dozzle endpoints → `remote_hosts`
-   in the same doc. Also runs manual-stop transition detection. Merges into one JSON doc →
+   in the same doc. The **UniFi gateway** is read through its official Network Integration API
+   (`X-API-KEY`, `/proxy/network/integration/v1`): sites, WAN interfaces, adopted devices, one
+   `statistics/latest` call per device for uptime, connected-client counts → `unifi` in the same
+   doc (disabled unless `sources.unifi.enabled`). Also runs manual-stop transition detection. Merges into one JSON doc →
    `logs/collector.json`.
 2. **reasoner/reasoner.py** — renders `reasoner/prompt.txt` with a *compact risk digest*
    of the collector output, picks the first installed model from
@@ -160,7 +181,9 @@ protection, TrueNAS, federation, security, tests, troubleshooting). Release hist
    them).
 5. **scheduler/scheduler.py --daemon** loops 1–4 every `interval_seconds` (3600s) and, at
    `report.time` (23:55), emits `reports/YYYY-MM-DD.md`, whose **Remote hosts** section lists the
-   ollama box's containers, Dockhand drift, Netdata alarms and Dozzle state.
+   ollama box's containers, Dockhand drift, Netdata alarms and Dozzle state, and whose
+   **UniFi network** section lists the gateway, WAN interfaces, adopted devices with client
+   counts, connected-client counts and anomalies (omitted while `sources.unifi` is off).
 
 ## Action rules (config/ops_brain.yaml)
 
@@ -268,7 +291,7 @@ resolves no model gives rc=3; every backend failing after resolving one gives rc
 
 ## Files you get
 
-- `logs/collector.json`                 unified signal doc (hourly cadence; incl. `truenas`, `dockhand`, `vault_drift`, `gpu_reconcile`, `gpu.available/error`, `manual_stops`)
+- `logs/collector.json`                 unified signal doc (hourly cadence; incl. `truenas`, `dockhand`, `vault_drift`, `gpu_reconcile`, `unifi`, `gpu.available/error`, `manual_stops`)
 - `logs/reasoner_result.json`           decision `{warnings, actions, summary, confidence, model, thinking, timestamp}`
 - `logs/actions_result.json`            executed / skipped / blocked per cycle (+ `cluster` recs, `reasoner.fresh`, `gpu.available`)
 - `logs/manual_stops.json`              protected (manually stopped) container registry
@@ -282,10 +305,11 @@ resolves no model gives rc=3; every backend failing after resolving one gives rc
 
 ## Tests
 
-`/usr/bin/python3 -m pytest` — **492 tests** across `tests/` (whitelist gate, deterministic rules,
+`/usr/bin/python3 -m pytest` — **516 tests** across `tests/` (whitelist gate, deterministic rules,
 output sanitization, GPU drift + GPU visibility + GPU driver reconcile, manual-stop invariant,
 TrueNAS parse, federation math & correlations, the Mac producer's snapshot digest and cron
-freshness rules, dashboard refinements, Dockhand desired-state ingest, vault-drift ingest, model
+freshness rules, dashboard refinements, Dockhand desired-state ingest, vault-drift ingest, the
+UniFi Integration API client and its tab/report sections, model
 selection / `think` gate, stale-decision guard, and the tabbed shell — `Host`/method gates,
 `/fleet` rewrite and passthrough, `/stream` upgrade, snapshot rollup). Run before pushing changes
 to `actions.py`, `reasoner.py`, `common/`, `collector/`, `ui/`, `hermes_dash/` or `federation/`.

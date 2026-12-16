@@ -37,6 +37,7 @@ SYSTEM_PATH = "/api/system"
 DEFAULT_KEY_FILE = "/etc/opsbrain/unifi.key"
 DEFAULT_TIMEOUT = 5.0
 PAGE_LIMIT = 200
+STATS_MAX_DEVICES = 40
 
 
 class UnifiError(Exception):
@@ -166,10 +167,16 @@ def map_gateway(system_payload):
 def map_device(row):
     if not isinstance(row, dict):
         return None
+    # Measured 2026-12-16 on the UCG Fiber (Network 11.1.61): a device row has
+    # id/macAddress/ipAddress/name/model/state/firmwareVersion/features[]/interfaces[] —
+    # there is NO ``type`` field, the role is the first feature ("accessPoint", "switching").
+    features = row.get("features")
+    ftype = features[0] if isinstance(features, list) and features else None
     return {
+        "id": row.get("id"),
         "name": row.get("name") or row.get("model") or "unnamed",
         "model": row.get("model"),
-        "type": row.get("type"),
+        "type": row.get("type") or ftype,
         "state": row.get("state"),
         "firmware": _first(row, "firmwareVersion", "version"),
         "uptime_s": _first_int(row, "uptime", "uptimeSeconds", "uptimeSec"),
@@ -187,15 +194,33 @@ def map_devices(payload):
 
 
 def _client_kind(row):
-    """Return "guest" / "wired" / "wireless" / None from whatever shape the API uses."""
+    """Return "guest" / "wired" / "wireless" / None from whatever shape the API uses.
+
+    Measured 2026-12-16: ``type`` is WIRED|WIRELESS and ``access`` is {"type": "DEFAULT"} —
+    the access type is where a guest network shows up, so it is part of the blob.
+    """
     if not isinstance(row, dict):
         return None
+    access = row.get("access")
+    access_type = access.get("type") if isinstance(access, dict) else access
     blob = " ".join(
-        str(row.get(k) or "") for k in ("type", "connectionType", "mode", "media", "networkType")
+        str(v or "")
+        for v in (
+            row.get("type"),
+            row.get("connectionType"),
+            row.get("mode"),
+            row.get("media"),
+            row.get("networkType"),
+            access_type,
+        )
     ).upper()
     if row.get("isGuest") is True or "GUEST" in blob:
         return "guest"
-    if row.get("is_wired") is True or row.get("isWired") is True or "WIRE" in blob and "WIRELESS" not in blob:
+    if (
+        row.get("is_wired") is True
+        or row.get("isWired") is True
+        or ("WIRE" in blob and "WIRELESS" not in blob)
+    ):
         return "wired"
     if (
         row.get("isWireless") is True
@@ -205,6 +230,21 @@ def _client_kind(row):
     ):
         return "wireless"
     return None
+
+
+def client_counts_by_device(payload):
+    """How many connected clients each adopted device carries (``uplinkDeviceId``).
+
+    Measured: all 58 connected clients carried an ``uplinkDeviceId`` matching a device id.
+    """
+    out: dict[str, int] = {}
+    for row in _data_list(payload):
+        if not isinstance(row, dict):
+            continue
+        dev = row.get("uplinkDeviceId") or row.get("uplink_device_id")
+        if isinstance(dev, str) and dev:
+            out[dev] = out.get(dev, 0) + 1
+    return out
 
 
 def map_clients(payload):
@@ -361,10 +401,41 @@ def collect_unifi(cfg, http=None):
     clients_payload, _ = soft("clients", f"/sites/{site_id}/clients?limit={PAGE_LIMIT}")
     if clients_payload is not None:
         out["clients"] = map_clients(clients_payload)
+        # per-device client counts: every connected client names its uplinkDeviceId
+        if out["devices"]:
+            per_dev = client_counts_by_device(clients_payload)
+            for d in out["devices"]:
+                if d.get("clients") is None:
+                    d["clients"] = per_dev.get(d.get("id") or "", None)
 
     wans_payload, _ = soft("wans", f"/sites/{site_id}/wans")
     if wans_payload is not None:
         out["wan"] = map_wans(wans_payload)
+
+    # Per-device uptime comes from the statistics endpoint (measured: uptimeSec, ~57 ms each).
+    # One soft call per device, capped; a failed stats read leaves uptime null, not an error.
+    for d in out["devices"][:STATS_MAX_DEVICES]:
+        dev_id = d.get("id")
+        if not dev_id or d.get("uptime_s") is not None:
+            continue
+        try:
+            stats = call(f"/sites/{site_id}/devices/{dev_id}/statistics/latest")
+        except UnifiError:
+            continue
+        if isinstance(stats, dict):
+            up = _first_int(stats, "uptimeSec", "uptimeSeconds", "uptime")
+            if up is not None:
+                d["uptime_s"] = up
+
+    # The gateway's own device row carries the nicer model ("UCG Fiber") and its real state;
+    # /api/system only names it (shortname UCGF, deviceState "setup").
+    gw = out["gateway"]
+    if gw.get("name"):
+        for d in out["devices"]:
+            if (d.get("name") or "").lower() == str(gw["name"]).lower():
+                gw["model"] = d.get("model") or gw.get("model")
+                gw["state"] = d.get("state") or gw.get("state")
+                break
 
     gw_state = out["gateway"].get("state")
     if isinstance(gw_state, str) and gw_state.lower() in ("offline", "unreachable"):

@@ -698,6 +698,19 @@ def test_unifi_document_counts_and_states(tmp_path, tree, monkeypatch):
     assert doc["anomalies"] == ["device AP Office is OFFLINE"]
 
 
+def test_unifi_wan_without_status_is_not_reported_as_down(tmp_path, tree, monkeypatch):
+    key = tmp_path / "unifi.key"
+    key.write_text("dummy-key\n")
+    monkeypatch.setattr(C, "UNIFI_KEY_FILE", str(key))
+    monkeypatch.setattr(C, "_collect_unifi_block", lambda cfg: _unifi_block(
+        wan=[{"name": "Internet 1", "type": None, "status": None},
+             {"name": "Internet 2", "type": None, "status": None}]))
+    doc = C.collect_unifi()
+    assert doc["counts"]["wan"] == 2
+    assert doc["counts"]["wan_up"] is None, "no status from the API must not read as both WANs down"
+    assert doc["counts"]["wan_reported"] == 0
+
+
 def test_unifi_auth_failure_is_unreachable_with_the_error_shown(tmp_path, tree, monkeypatch):
     key = tmp_path / "unifi.key"
     key.write_text("bad-key\n")

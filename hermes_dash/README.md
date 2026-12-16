@@ -68,9 +68,13 @@ UniFi tab (`hermes_dash/collector.py::collect_unifi` → `unifi_ingest.py`, shar
 
 | Section | Source | Freshness |
 |---|---|---|
-| Gateway name/model, site, Network app version | `https://10.1.10.1/api/system` (unauthenticated facts endpoint) + `/proxy/network/integration/v1/{info,sites}` with `X-API-KEY` | live per request, cached 45 s |
-| WAN interfaces (name, type, status), adopted devices (name, model, type, state, clients, firmware, uptime), connected client COUNTS | `/proxy/network/integration/v1/sites/{id}/{wans,devices,clients}` | same |
-| Anomalies | devices whose state is not ONLINE, WANs reporting DOWN, gateway state offline | same |
+| Gateway name/model, site, Network app version | `https://10.1.10.1/api/system` (unauthenticated facts endpoint; model/state upgraded from its own device row) + `/proxy/network/integration/v1/{info,sites}` with `X-API-KEY` | live per request, cached 45 s |
+| Adopted devices (name, model, role, state, firmware) | `.../sites/{id}/devices` — the API has no `type`: role is `features[0]` (`accessPoint`, `switching`) | same |
+| Per-device uptime | one `.../devices/{id}/statistics/latest` call per device (`uptimeSec`, ~57 ms each, capped at 40) | same |
+| Per-device client count | counted from `.../sites/{id}/clients` by `uplinkDeviceId` | same |
+| Connected client COUNTS (total / wired / wireless / guest) | `.../sites/{id}/clients` — `type` is WIRED|WIRELESS, `access.type` GUEST counts as guest | same |
+| WAN interfaces | `.../sites/{id}/wans` — returns only `id` + `name`, **no status**, so the tab names them and says the API reports no status instead of guessing up/down | same |
+| Anomalies | adopted devices whose state is not ONLINE (and a WAN status of DOWN when the API supplies one) | same |
 
 The API key lives at `/etc/opsbrain/unifi.key` (0600, `HERMES_DASH_UNIFI_KEY_FILE` overrides) and is
 the switch: **no key file → no gateway call**, and the tab says "not configured" instead of

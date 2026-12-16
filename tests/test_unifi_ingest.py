@@ -226,3 +226,70 @@ def test_transport_parses_json_and_turns_failures_into_unifi_error(server):
     with pytest.raises(U.UnifiError) as exc:
         U.http_json(server + "/missing", "k", 2.0, False)
     assert str(exc.value) == "HTTP 404"
+
+# ---- measured payload shapes (UCG Fiber, UniFi Network 11.1.61, 2026-12-16) ----
+GW_DEVICES = {"totalCount": 2, "data": [
+    {"id": "dev-ap", "macAddress": "aa:bb:cc:dd:ee:01", "ipAddress": "10.1.10.60",
+     "name": "AP Lab", "model": "U7 Pro XGS", "state": "ONLINE", "supported": True,
+     "firmwareVersion": "8.8.16", "features": ["accessPoint"], "interfaces": ["radios"]},
+    {"id": "dev-gw", "macAddress": "aa:bb:cc:dd:ee:02", "ipAddress": "10.1.10.1",
+     "name": "DemoGateway", "model": "UCG Fiber", "state": "ONLINE", "supported": True,
+     "firmwareVersion": "6.0.19", "features": ["switching"], "interfaces": ["ports"]},
+]}
+GW_CLIENTS = {"totalCount": 2, "data": [
+    {"id": "c1", "name": "laptop", "type": "WIRELESS", "ipAddress": "10.1.10.70",
+     "macAddress": "aa:bb:cc:dd:ee:10", "connectedAt": "2026-12-16T10:00:00Z",
+     "uplinkDeviceId": "dev-ap", "access": {"type": "DEFAULT"}},
+    {"id": "c2", "name": "kiosk", "type": "WIRED", "ipAddress": "10.1.10.71",
+     "macAddress": "aa:bb:cc:dd:ee:11", "connectedAt": "2026-12-16T10:00:00Z",
+     "uplinkDeviceId": "dev-gw", "access": {"type": "GUEST"}},
+]}
+GW_WANS = {"totalCount": 2, "data": [{"id": "w1", "name": "Internet 1"}, {"id": "w2", "name": "Internet 2"}]}
+
+
+def test_measured_shape_features_type_uplink_counts_and_stats_uptime(tmp_path):
+    key = write_key(tmp_path / "unifi.key")
+    http = fake_http({
+        "/v1/sites": {"data": [SITE]},
+        "/v1/info": {"applicationVersion": "11.1.61"},
+        "/api/system": SYSTEM,
+        "/devices?limit=200": GW_DEVICES,
+        "/clients?limit=200": GW_CLIENTS,
+        "/wans": GW_WANS,
+        "/devices/dev-ap/statistics/latest": {"uptimeSec": 110421},
+        "/devices/dev-gw/statistics/latest": {"uptimeSec": 1503105},
+    })
+    doc = U.collect_unifi(cfg_for(key), http=http)
+    assert doc["up"] is True and doc["err"] is None
+    ap = next(d for d in doc["devices"] if d["id"] == "dev-ap")
+    assert ap["type"] == "accessPoint", "role comes from features[0] — the API has no `type`"
+    assert ap["firmware"] == "8.8.16"
+    assert ap["uptime_s"] == 110421, "uptime comes from devices/<id>/statistics/latest"
+    assert ap["clients"] == 1, "per-device clients counted from clients[].uplinkDeviceId"
+    gw = next(d for d in doc["devices"] if d["id"] == "dev-gw")
+    assert gw["clients"] == 1
+    # the gateway's own device row upgrades the /api/system label
+    assert doc["gateway"] == {"name": "DemoGateway", "model": "UCG Fiber", "state": "ONLINE"}
+    # client type WIRELESS/WIRED, and a GUEST access type is classified guest (over wired)
+    assert doc["clients"] == {"total": 2, "listed": 2, "wired": 0, "wireless": 1, "guest": 1}
+    # /wans on this gateway carries no status: names only, no invented DOWN anomaly
+    assert [w["name"] for w in doc["wan"]] == ["Internet 1", "Internet 2"]
+    assert all(w["status"] is None for w in doc["wan"])
+    assert doc["anomalies"] == []
+
+
+def test_stats_failure_leaves_uptime_null_not_an_error(tmp_path):
+    key = write_key(tmp_path / "unifi.key")
+    http = fake_http({
+        "/v1/sites": {"data": [SITE]},
+        "/v1/info": INFO,
+        "/api/system": SYSTEM,
+        "/devices?limit=200": GW_DEVICES,
+        "/clients?limit=200": GW_CLIENTS,
+        "/wans": GW_WANS,
+        "/devices/dev-ap/statistics/latest": U.UnifiError("HTTP 500"),
+        "/devices/dev-gw/statistics/latest": U.UnifiError("HTTP 500"),
+    })
+    doc = U.collect_unifi(cfg_for(key), http=http)
+    assert doc["up"] is True and doc["err"] is None
+    assert all(d["uptime_s"] is None for d in doc["devices"])

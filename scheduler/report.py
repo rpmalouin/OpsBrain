@@ -143,7 +143,10 @@ def unifi_section(coll):
 
     wan = u.get("wan") or []
     if wan:
-        parts = [f"{w.get('name') or 'WAN'} {w.get('status') or '?'}" for w in wan]
+        parts = []
+        for w in wan:
+            name = w.get("name") or "WAN"
+            parts.append(f"{name} {w['status']}" if w.get("status") else name)
         L.append("- WAN: " + " · ".join(parts))
 
     devices = u.get("devices") or []

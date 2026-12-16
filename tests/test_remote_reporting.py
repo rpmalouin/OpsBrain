@@ -327,3 +327,9 @@ def test_report_body_includes_the_unifi_section():
                                 {"confidence": 0.9, "summary": "ok", "warnings": []},
                                 {"executed": [], "skipped": [], "blocked": [], "warnings": []})
     assert "## UniFi network" not in body_off
+
+def test_report_unifi_wan_without_a_status_is_named_not_marked_unknown():
+    sec = RP.unifi_section({"unifi": _unifi_block(
+        wan=[{"name": "Comcast", "type": None, "status": None}])})
+    assert "- WAN: Comcast\n" in sec
+    assert "Comcast ?" not in sec

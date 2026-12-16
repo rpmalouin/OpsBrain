@@ -54,11 +54,13 @@ TRUE now, measured on the live host (details in
   reload between the two consumers. `num_predict: 2048`, `timeout: 300`.
 - **Sources that are ON:** netdata (loopback 19999), dozzle (loopback 8081), dockhand (SQLite),
   docker socket, vault_drift. **OFF:** dockpeek (retired 2026-11-13), truenas (boxes retired
-  2026-11-14), gpu_reconcile and gpu_drift (this host has no NVIDIA device), **unifi** (wired
-  2026-12-16, `sources.unifi.enabled: false` until an API key is saved at
-  `/etc/opsbrain/unifi.key` — the 9130 UniFi tab reads the same key file and says "not configured"
-  without it; `unifi_ingest.py` at the repo root is the shared client, `hermes_dash` imports it as
-  a top-level module because `collector/collector.py` sits on `sys.path` during tests).
+  2026-11-14), gpu_reconcile and gpu_drift (this host has no NVIDIA device); **unifi** is ON since
+  2026-12-16 (`sources.unifi.enabled: true`, key at `/etc/opsbrain/unifi.key`, 0600; the 9130 UniFi
+  tab reads the same key file and says "not configured" without it; `unifi_ingest.py` at the repo
+  root is the shared client, imported top-level because `collector/collector.py` sits on `sys.path`
+  during tests). Measured shapes: devices have no `type` (role = `features[0]`), uptime from
+  `devices/<id>/statistics/latest`, per-device clients from `clients[].uplinkDeviceId`, `/wans` has
+  no status field.
 - **Federation nodes:** `dockervm` (this host's own `/api/status`), `macstudio` (snapshot file, the
   Mac's producer), `ollamabox` (**new node kind `ollama`**: `federation/ollama_node.py` polls the
   box's HTTP API and reads `nvidia-smi` over the `ollama` SSH alias — no agent installed there).

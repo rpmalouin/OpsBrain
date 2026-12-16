@@ -171,10 +171,10 @@ sources:
   unifi:
     # UniFi Network Integration API — READ-ONLY (X-API-KEY on the gateway's
     # /proxy/network/integration/v1; the console cert is self-signed CN=unifi.local).
-    # Off by default: a host without the key file renders exactly as before. Enable on
-    # dockerVM once the API key is saved at api_key_file (Network -> Settings ->
-    # Integrations -> API keys; same 0600 file pattern as /etc/opsbrain/vllm.key).
-    enabled: false
+    # Enabled on dockerVM 2026-12-16 once the API key was saved at api_key_file (Network ->
+    # Settings -> Integrations -> API keys; same 0600 file pattern as vllm.key). Off on a
+    # host without the key file: the block degrades to an err and renders no failing card.
+    enabled: true
     base_url: https://10.1.10.1
     api_key_file: /etc/opsbrain/unifi.key
     timeout_s: 5

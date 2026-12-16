@@ -99,7 +99,7 @@ sources:
     report_path: /appdata/OpsBrain/logs/vault_drift_report.json   # written by an external cron
     max_age_s: 691200             # ~8 days before the report is flagged stale
   unifi:                          # UniFi Network Integration API — read-only, off by default
-    enabled: false                # true on dockerVM once /etc/opsbrain/unifi.key exists
+    enabled: true                 # enabled on dockerVM 2026-12-16 once /etc/opsbrain/unifi.key existed
     base_url: https://10.1.10.1   # the Integration API lives at /proxy/network/integration/v1
     api_key_file: /etc/opsbrain/unifi.key   # 0600; Network -> Settings -> Integrations -> API keys
     timeout_s: 5

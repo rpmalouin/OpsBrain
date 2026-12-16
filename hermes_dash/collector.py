@@ -1230,7 +1230,14 @@ def collect_unifi(ref: datetime | None = None) -> dict:
         "devices": len(devices),
         "devices_online": sum(1 for d in devices if (d.get("state") or "").upper() == "ONLINE"),
         "wan": len(wan),
-        "wan_up": sum(1 for w in wan if (w.get("status") or "").upper() == "UP"),
+        # Measured 2026-12-16: this gateway's /wans returns only id + name (no status), so
+        # "up" is None rather than 0 — a zero would read as "both WANs down".
+        "wan_reported": sum(1 for w in wan if w.get("status")),
+        "wan_up": (
+            sum(1 for w in wan if (w.get("status") or "").upper() == "UP")
+            if any(w.get("status") for w in wan)
+            else None
+        ),
         "clients": clients.get("total"),
         "wired": clients.get("wired"),
         "wireless": clients.get("wireless"),

@@ -18,10 +18,16 @@ milestone).
   open, carried into the static snapshot) and the pipeline (`collector/collector.py` →
   `collector.json["unifi"]`), and `scheduler/report.py::unifi_section` renders a `## UniFi network`
   section in the daily report. Read-only, no model in the loop, no reasoner digest change.
-  `sources.unifi.enabled` is **false** in the repo config and the tab's switch is the key file
-  (`/etc/opsbrain/unifi.key`): with no key the collector emits `{"enabled": false}`, the report
-  section is omitted and the tab says "not configured" (no gateway call is made). TLS verification
-  is off for the gateway IP only (self-signed `CN=unifi.local`). +20 tests (512 total).
+  `sources.unifi.enabled` is **true** on dockerVM (key saved at `/etc/opsbrain/unifi.key` on
+  2026-12-16) and the tab's switch is the same key file: without it the collector emits
+  `{"enabled": false}`, the report section is omitted and the tab says "not configured" (no gateway
+  call is made). Measured shapes on the UCG Fiber (Network 11.1.61): devices carry no `type` (role
+  is `features[0]`, e.g. `accessPoint` / `switching`), uptime comes from
+  `devices/<id>/statistics/latest` (`uptimeSec`), per-device client counts from
+  `clients[].uplinkDeviceId`, and `/wans` returns only `id` + `name` — no status, so WAN up/down is
+  `None` rather than 0 and the tab prints the names with a "no status" note. TLS verification is
+  off for the gateway IP only (self-signed `CN=unifi.local`). A full read costs ~0.3-0.4 s
+  (8 keyed calls + 7 status calls) and is cached 45 s on the tab. +24 tests (516 total).
 - **Remote-host data reaches every report (2026-12-14).** The ollama box's Netdata (`127.0.0.1:19999`)
   and Dozzle (`127.0.0.1:8082`) — both loopback-only there — are fetched on the same SSH call that
   already reads its Docker and Dockhand (`sources.remote_hosts.ollama.netdata` / `.dozzle`) and

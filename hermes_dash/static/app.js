@@ -933,7 +933,8 @@
     var clients = doc.clients || {};
     var anomalies = doc.anomalies || [];
     var offline = (c.devices || 0) - (c.devices_online || 0);
-    var wanDown = (c.wan || 0) - (c.wan_up || 0);
+    var wanKnown = c.wan_up !== null && c.wan_up !== undefined;
+    var wanDown = wanKnown ? (c.wan || 0) - (c.wan_up || 0) : 0;
 
     var head = state === "unreachable"
       ? '<div class="row">' + levelChip("CRITICAL") + '<div class="grow"><strong>Gateway read failed</strong>' +
@@ -946,8 +947,8 @@
         state === "ok" ? "ok" : "crit") +
       tile("Devices", (c.devices_online === undefined ? "?" : c.devices_online) + " / " + (c.devices === undefined ? "?" : c.devices),
         "online / adopted", offline ? "crit" : "ok") +
-      tile("WAN", (c.wan_up === undefined ? "?" : c.wan_up) + " / " + (c.wan === undefined ? "?" : c.wan),
-        "up / interfaces", wanDown ? "warn" : "") +
+      tile("WAN", (wanKnown ? c.wan_up : "—") + " / " + (c.wan === undefined ? "?" : c.wan),
+        wanKnown ? "up / interfaces" : "interfaces (API reports no status)", wanDown ? "warn" : "") +
       tile("Clients", clients.total === null || clients.total === undefined ? "—" : clients.total,
         (clients.wired || 0) + " wired · " + (clients.wireless || 0) + " wireless · " + (clients.guest || 0) + " guest") +
       tile("Anomalies", anomalies.length, anomalies.length ? "see the anomalies card" : "nothing flagged",
@@ -958,9 +959,12 @@
     wan.forEach(function (w) {
       var st = (w.status || "").toUpperCase();
       var ok = st === "UP";
+      var chip = !w.status
+        ? '<span class="muted">— (API reports no status)</span>'
+        : ok ? '<span class="tag ok">UP</span>' : '<span class="tag crit">' + esc(w.status) + "</span>";
       wt += "<td><strong>" + esc(w.name || "—") + "</strong></td>" +
         "<td>" + esc(w.type || "—") + "</td>" +
-        "<td>" + (ok ? '<span class="tag ok">UP</span>' : '<span class="tag crit">' + esc(w.status || "?") + "</span>") + "</td></tr>";
+        "<td>" + chip + "</td></tr>";
     });
     if (!wan.length) wt += '<tr><td colspan="3" class="empty">the API listed no WAN interface</td></tr>';
     wt += "</tbody></table>";
